@@ -34,6 +34,25 @@ function applyKeys(secrets: any = {}) {
   MAX_TX_PER_TICK = KEYED_RPC ? 150 : 40;
   // Large signature pages are throttled on the public endpoint; keep them small there.
   SIG_PAGE = KEYED_RPC ? 1000 : 100;
+  if (heliusOut() && !Deno.env.get("SOLANA_RPC_URL")) usePublicRpc();
+}
+// When Helius answers "max usage reached" (monthly credits used up, first seen 2026-11-30), monitoring
+// falls back to the free public RPC instead of going blind, and the Helius-only jobs (discovery,
+// research) pause. Helius is retried every hour, so the system recovers by itself when credits reset.
+const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
+let HELIUS_OUT_UNTIL = 0;
+function heliusOut() { return Date.now() < HELIUS_OUT_UNTIL; }
+function usePublicRpc() { RPC_URL = PUBLIC_RPC; KEYED_RPC = false; MAX_TX_PER_TICK = 40; SIG_PAGE = 100; }
+async function markHeliusOut(detail: string) {
+  if (heliusOut()) return;
+  HELIUS_OUT_UNTIL = Date.now() + 3600e3;
+  if (!Deno.env.get("SOLANA_RPC_URL")) usePublicRpc();
+  try {
+    await setRow("provider", { helius_out_until: new Date(HELIUS_OUT_UNTIL).toISOString(), detail });
+    await logEvent("provider", `Helius unavailable (${detail}): monitoring on the public RPC, discovery and research paused; retrying Helius hourly`, "error");
+    await liveAlertOnce(await getRow("config"), "helius_exhausted",
+      "⚠️ <b>Helius credits are used up</b> (\"max usage reached\"). Wallet monitoring has switched to the free public Solana RPC (slower, may miss very busy wallets). Discovery and trader research are paused until Helius credits reset or the plan is upgraded.");
+  } catch { /* the flag above still applies in this instance */ }
 }
 applyKeys();
 const ALERT_MAX_AGE_MIN = 120;
@@ -76,6 +95,10 @@ async function rpc(method: string, params: unknown[], tries = 4): Promise<any> {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
+      if (r.status === 429 && RPC_URL.includes("helius-rpc.com")) {
+        const body = await r.text().catch(() => "");
+        if (/max usage/i.test(body)) { await markHeliusOut("RPC: max usage reached"); continue; }
+      }
       if (r.status === 429 || r.status >= 500) throw new Error(`RPC HTTP ${r.status}`);
       const j = await r.json();
       if (j.error) throw new Error(`RPC ${j.error.code}: ${j.error.message}`);
@@ -1125,6 +1148,10 @@ async function heliusSwapPage(wallet: string, cutoff: number, before: string | n
   for (let i = 0; i < 4; i++) {
     try {
       const r = await fetch(u);
+      if (r.status === 429) {
+        const body = await r.clone().text().catch(() => "");
+        if (/max usage/i.test(body)) { await markHeliusOut("history API: max usage reached"); throw new Error("Helius credits used up"); }
+      }
       if (r.status === 429 || r.status >= 500) throw new Error(`Helius HTTP ${r.status}`);
       const j = await r.json();
       if (Array.isArray(j)) return { txs: j };
@@ -1143,6 +1170,7 @@ async function heliusSwapPage(wallet: string, cutoff: number, before: string | n
 
 async function researchStep() {
   if (!HELIUS_KEY) return { skipped: "HELIUS_API_KEY not set" };
+  if (heliusOut()) return { skipped: "Helius credits used up; research paused" };
   const { data: r } = await db.from("sol_research").select("*").in("status", ["queued", "collecting", "parsing"])
     .order("requested_at").order("wallet").limit(1).maybeSingle();
   if (!r) return { idle: true };
@@ -1412,6 +1440,7 @@ async function geckoTrendingPools(rules: EntryRules = ENTRY_DEFAULTS): Promise<a
 }
 async function discoverStep() {
   if (!HELIUS_KEY) return { skipped: "HELIUS_API_KEY not set" };
+  if (heliusOut()) return { skipped: "Helius credits used up; discovery paused" };
   const started = Date.now();
   let st = await getRow("discovery");
   if (!st.pools || st.done) {
@@ -1588,7 +1617,8 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/sol-tracker/, "") || "/";
   try {
-    const secrets = await getRow("secrets");
+    const [secrets, prov] = await Promise.all([getRow("secrets"), getRow("provider")]);
+    HELIUS_OUT_UNTIL = Math.max(HELIUS_OUT_UNTIL, Date.parse(prov.helius_out_until ?? "") || 0);
     applyKeys(secrets);
     if (path === "/research/step") {
       if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);
