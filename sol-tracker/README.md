@@ -36,6 +36,16 @@ with the same `parseSwap()`, and computes realized results with average-cost bas
 hold times, sub-60-second flips, and proceeds from tokens never bought (airdrops/transfers — excluded from profit).
 `assess()` applies ten pass/fail rules; the dashboard shows every rule and its numbers.
 
+**Two tiers (2026-11-24).** Five rules are *core*: history covers the window, profitable over 30/60/90
+days, 20+ closed positions, copyable size, still active. A wallet passing all core rules is put on the
+**paper** watch list (label `(watch)`), with the failed non-core rules listed as cautions; passing every
+rule makes it `verified`. Requiring every rule just to paper-watch rejected all 103 wallets researched,
+including six with real 30/60/90-day profit, and left only Kolscan names whose paper copies all lost.
+Slots (max 5) go verified first, then checks passed, then 90-day profit (`rankWatch()`); a verified
+wallet can displace a watch-tier one, nothing displaces a `copy_live` wallet. Real money is unchanged:
+it still needs the scorecard (20+ paper trades, net positive) and your Telegram approval.
+`POST /research/promote` re-assesses finished research with the current rules and fills the list.
+
 Known limits: SOL-quoted trades only (stablecoin-quoted trades are counted and excluded); open positions are
 excluded (unrealized); token liquidity at the time of each historical trade is not reconstructed.
 
@@ -116,7 +126,7 @@ units a month. Only the documented `owner` and `tags` fields are read. Not exerc
 Paper trading is only evidence for live trading if both follow the same rules, so:
 
 - **One rule set.** `copyRules()` (`lib.ts`, config key `copy`) drives both paths: buy size (`buy_sol`, the
-  same SOL amount live spends), the confirm-hold (2 s since 2026-11-23, owner decision, was 60 s; a buy is skipped if the trader already sold — live
+  same SOL amount live spends), the confirm-hold (0 s since 2026-11-25 for the owner's 1 to 2 s copy target; 2 s from 2026-11-23, 60 s before; when above 0, a buy is skipped if the trader already sold — live
   now does this too), our own stop-loss −25% / take-profit +50% sells half once (`riskExit()`, now on live
   positions as well), and max open positions.
 - **Real fills.** Paper buys and sells are priced with a real Jupiter quote at fill time (DEX fees and
@@ -180,3 +190,35 @@ bun test sol-tracker/test
 ```
 Covers swap classification (SOL, WSOL, USDC legs, transfers, non-signer fees, foreign token accounts) and the
 research math (windows, average cost, airdrop exclusion, oversells, open positions, sniper detection, a passing wallet).
+
+### Copy speed (2026-11-25)
+
+Owner target: a copy lands within 1 to 2 s of the trader. Measured before this change (median of 40 paper
+copies, Nov 24-25): Helius webhook arrives ~1 s after the trader's block, the function then re-read all
+wallets over RPC (~1.5 s), waited the 2 s confirm-hold, and took ~0.8 s to quote and fill, about 5.5 s in all.
+Now the webhook body itself is parsed and recorded at once (`fastPathFromWebhook`; the cursor run that
+follows is the backup and dedupes), the market, filter and Jupiter quote lookups run in parallel, and the
+config sets `copy.confirm_hold_seconds` and `paper.exec_delay_seconds` to 0. `delay_seconds` in the ledger
+is now measured when the fill quote is in hand (was: when filling started). Trade-off: with no hold, a
+trader's sub-second flip is copied instead of skipped (the 2 s hold skipped none of ~110 copies).
+
+Measured 2026-11-25 (58 paper copies after the change): buys median 2.6 s, sells 2.2 s (range 1.3 to 3.4 s).
+Helius delivers ~1.5 s after the recorded block second (block time is rounded down, so ~1 s in reality), the
+trade is recorded ~0.9 s after that, and a buy's fill took 0.6 to 1.0 s more. Second pass (2026-11-26): the
+fast path starts a buy's Jupiter quote and RugCheck lookup as soon as it parses the trade (`prefetchBuy`), in
+parallel with the market lookups, and the secrets row is cached for 30 s per warm worker.
+
+### Helius 429 fallback (2026-12-01)
+
+From about 12:00 UTC on 2026-11-30 every Helius RPC call returned HTTP 429 and its webhooks stopped
+(last at 11:26 UTC), which points to the free plan's monthly credits being used up. `rpc()` now
+switches to the public Solana RPC for 15 minutes whenever Helius answers 429 (shared via
+`sol_settings` key `rpc_fallback`), then tries Helius again. Without webhooks, trades are found by the
+minute poll, so copies land up to about a minute late until Helius is back. Research and discovery
+use Helius' parsed-history API and pause in effect until then. They are also the largest credit users.
+
+Confirmed 2026-12-01: Helius' 429 body is `max usage reached`, i.e. the monthly credits are gone. That body
+now marks Helius **exhausted**. The fallback lasts 60 minutes instead of 15, discovery and research skip
+explicitly instead of failing, the event is logged at error level, and Telegram gets one alert a day.
+A plain 429 burst still gets the 15-minute fallback. Helius is retried each hour, so it recovers by itself
+when credits reset or the plan is upgraded.

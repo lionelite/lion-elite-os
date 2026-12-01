@@ -5,7 +5,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { Keypair, VersionedTransaction } from "npm:@solana/web3.js@1.98.0";
 import bs58 from "npm:bs58@6.0.0";
-import { parseSwap, researchMetrics, assess, poolSwapSide, discoveryVerdict, historyTooShort, liveBuyDecision, liveSellAmount, LIVE_DEFAULTS, entryCheck, earlyBuyShare, ENTRY_DEFAULTS, copyRules, riskExit, traderScore, SCORE_RULES, needsRug, WSOL, USDC, USDT } from "./lib.ts";
+import { parseSwap, researchMetrics, assess, rankWatch, poolSwapSide, discoveryVerdict, historyTooShort, liveBuyDecision, liveSellAmount, LIVE_DEFAULTS, entryCheck, earlyBuyShare, ENTRY_DEFAULTS, copyRules, riskExit, traderScore, SCORE_RULES, needsRug, WSOL, USDC, USDT } from "./lib.ts";
 import type { PoolAgg, LiveCfg, EntryRules, RugInfo } from "./lib.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
@@ -34,25 +34,6 @@ function applyKeys(secrets: any = {}) {
   MAX_TX_PER_TICK = KEYED_RPC ? 150 : 40;
   // Large signature pages are throttled on the public endpoint; keep them small there.
   SIG_PAGE = KEYED_RPC ? 1000 : 100;
-  if (heliusOut() && !Deno.env.get("SOLANA_RPC_URL")) usePublicRpc();
-}
-// When Helius answers "max usage reached" (monthly credits used up, first seen 2026-11-30), monitoring
-// falls back to the free public RPC instead of going blind, and the Helius-only jobs (discovery,
-// research) pause. Helius is retried every hour, so the system recovers by itself when credits reset.
-const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
-let HELIUS_OUT_UNTIL = 0;
-function heliusOut() { return Date.now() < HELIUS_OUT_UNTIL; }
-function usePublicRpc() { RPC_URL = PUBLIC_RPC; KEYED_RPC = false; MAX_TX_PER_TICK = 40; SIG_PAGE = 100; }
-async function markHeliusOut(detail: string) {
-  if (heliusOut()) return;
-  HELIUS_OUT_UNTIL = Date.now() + 3600e3;
-  if (!Deno.env.get("SOLANA_RPC_URL")) usePublicRpc();
-  try {
-    await setRow("provider", { helius_out_until: new Date(HELIUS_OUT_UNTIL).toISOString(), detail });
-    await logEvent("provider", `Helius unavailable (${detail}): monitoring on the public RPC, discovery and research paused; retrying Helius hourly`, "error");
-    await liveAlertOnce(await getRow("config"), "helius_exhausted",
-      "⚠️ <b>Helius credits are used up</b> (\"max usage reached\"). Wallet monitoring has switched to the free public Solana RPC (slower, may miss very busy wallets). Discovery and trader research are paused until Helius credits reset or the plan is upgraded.");
-  } catch { /* the flag above still applies in this instance */ }
 }
 applyKeys();
 const ALERT_MAX_AGE_MIN = 120;
@@ -85,21 +66,57 @@ async function logEvent(kind: string, message: string, level = "info", wallet: s
 }
 
 // ---------- Solana RPC with retry / backoff ----------
+// If Helius refuses with HTTP 429 (rate limit, or the free plan's monthly credits used up), wallet
+// checks switch to the free public Solana RPC for HELIUS_COOL_MS and then try Helius again, so the
+// tracker keeps detecting trades instead of failing every check. The switch is shared through
+// sol_settings 'rpc_fallback' so every worker follows it.
+const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
+const HELIUS_COOL_MS = 15 * 60e3;
+let heliusCoolUntil = 0;
+// "max usage reached" means the monthly credits are gone (seen 2026-11-30), not a burst limit: cool
+// for an hour instead of 15 minutes, pause the Helius-only jobs (discovery, research), tell the owner.
+const HELIUS_EXHAUSTED_COOL_MS = 60 * 60e3;
+let heliusExhaustedUntil = 0;
+const heliusExhausted = () => Date.now() < heliusExhaustedUntil;
+const onHelius = () => RPC_URL.includes("helius-rpc.com");
+const rpcUrlNow = () => (onHelius() && Date.now() < heliusCoolUntil ? PUBLIC_RPC : RPC_URL);
+async function loadRpcFallback() {
+  try {
+    const f = await getRow("rpc_fallback");
+    heliusCoolUntil = Math.max(heliusCoolUntil, Date.parse(f.until ?? "") || 0);
+    if (f.exhausted) heliusExhaustedUntil = Math.max(heliusExhaustedUntil, Date.parse(f.until ?? "") || 0);
+  } catch { /* ignore */ }
+}
+async function coolHelius(status: number, exhausted = false) {
+  const fresh = Date.now() >= heliusCoolUntil;
+  const ms = exhausted ? HELIUS_EXHAUSTED_COOL_MS : HELIUS_COOL_MS;
+  heliusCoolUntil = Math.max(heliusCoolUntil, Date.now() + ms);
+  if (exhausted) heliusExhaustedUntil = heliusCoolUntil;
+  if (!fresh && !exhausted) return;
+  await setRow("rpc_fallback", { until: new Date(heliusCoolUntil).toISOString(), status, exhausted, at: new Date().toISOString() }).catch(() => {});
+  if (fresh) await logEvent("rpc_fallback", `Helius returned HTTP ${status}${exhausted ? " (max usage reached: monthly credits used up)" : ""}; using the public Solana RPC for ${ms / 60e3} minutes${exhausted ? "; discovery and research paused" : ""}`, exhausted ? "error" : "warn").catch(() => {});
+  if (exhausted) {
+    await liveAlertOnce(await getRow("config"), "helius_exhausted",
+      "⚠️ <b>Helius credits are used up</b> (\"max usage reached\"). Wallet monitoring is running on the free public Solana RPC (slower; very busy wallets may be missed). Discovery and trader research are paused until Helius credits reset or the plan is upgraded. Helius is retried every hour.").catch(() => {});
+  }
+}
 async function rpc(method: string, params: unknown[], tries = 4): Promise<any> {
   let delay = 600;
   let lastErr: unknown;
   for (let i = 0; i < tries; i++) {
+    const url = rpcUrlNow();
     try {
-      const r = await fetch(RPC_URL, {
+      const r = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
-      if (r.status === 429 && RPC_URL.includes("helius-rpc.com")) {
-        const body = await r.text().catch(() => "");
-        if (/max usage/i.test(body)) { await markHeliusOut("RPC: max usage reached"); continue; }
+      if (r.status === 429 && url !== PUBLIC_RPC && onHelius()) {
+        await coolHelius(429, /max usage/i.test(await r.text().catch(() => "")));
+        lastErr = new Error("RPC HTTP 429 (Helius)");
+        continue; // retry at once on the public RPC
       }
-      if (r.status === 429 || r.status >= 500) throw new Error(`RPC HTTP ${r.status}`);
+      if (r.status === 429 || r.status >= 500) throw new Error(`RPC HTTP ${r.status}${url === PUBLIC_RPC ? " (public RPC)" : ""}`);
       const j = await r.json();
       if (j.error) throw new Error(`RPC ${j.error.code}: ${j.error.message}`);
       return j.result;
@@ -255,6 +272,21 @@ async function paperQuote(inputMint: string, outputMint: string, amount: bigint,
   } catch { /* fall back */ }
   try { const q = await jupQuote(inputMint, outputMint, amount, bps); return { out: BigInt(q.outAmount), feeSol: 0.0001 }; } catch { return null; }
 }
+// Speed: the webhook fast path starts a copied buy's Jupiter quote the moment it parses the trade,
+// so it runs alongside the market lookups instead of after them. A prefetched quote is used only
+// if it is for the same mint and size and was started within the last 5 s.
+const buyPrefetch: Record<string, { at: number; sol: number; q: Promise<{ tokens: number; dec: number; feeSol: number } | null> }> = {};
+function prefetchBuy(mint: string, cfg: any) {
+  const sol = copyRules(cfg).buy_sol;
+  buyPrefetch[mint] = { at: Date.now(), sol, q: quoteBuyTokens(mint, sol, liveCfg(cfg).slippage_bps).catch(() => null) };
+  if (needsRug(entryRules(cfg))) rugReport(mint).catch(() => null);
+}
+function quoteBuyFast(mint: string, sol: number, bps: number) {
+  const pf = buyPrefetch[mint];
+  delete buyPrefetch[mint];
+  if (pf && pf.sol === sol && Date.now() - pf.at < 5000) return pf.q;
+  return quoteBuyTokens(mint, sol, bps);
+}
 async function quoteBuyTokens(mint: string, sol: number, bps: number): Promise<{ tokens: number; dec: number; feeSol: number } | null> {
   const dec = await mintDecimals(mint);
   if (dec == null) return null;
@@ -309,20 +341,24 @@ async function paperExecute(t: any, cfg: any, price: number | null) {
   const p = cfg.paper;
   const cr = copyRules(cfg);
   const lc = liveCfg(cfg);
-  const delay = t.block_time ? (Date.now() - Date.parse(t.block_time)) / 1000 : null;
-  const base = { wallet: t.wallet, mint: t.mint, symbol: t.token_symbol, source_signature: t.signature, delay_seconds: delay };
-  const skip = (note: string) => db.from("sol_paper_ledger").insert({ ...base, type: "skip", note });
+  // delay_seconds = trader's block time -> the moment our fill price is fixed (the quote is in hand).
+  const delayNow = () => (t.block_time ? (Date.now() - Date.parse(t.block_time)) / 1000 : null);
+  const base: any = { wallet: t.wallet, mint: t.mint, symbol: t.token_symbol, source_signature: t.signature, delay_seconds: delayNow() };
+  const skip = (note: string) => db.from("sol_paper_ledger").insert({ ...base, delay_seconds: delayNow(), type: "skip", note });
   if (!price) { await skip("No price available at detection"); return; }
-  const { cash, open } = await paperState(cfg);
   if (t.kind === "buy") {
-    const ec = await entryCheckFull(t.market, t.mint, cfg);
+    // Speed: the entry filter, paper state, SOL price and the Jupiter quote are independent, so they
+    // run at once instead of one after another. The rules applied to the results are unchanged.
+    const [ec, { cash, open }, sol, q] = await Promise.all([
+      entryCheckFull(t.market, t.mint, cfg), paperState(cfg), solUsd(),
+      quoteBuyFast(t.mint, cr.buy_sol, lc.slippage_bps).catch(() => null),
+    ]);
+    base.delay_seconds = delayNow();
     if (!ec.pass) { await skip(`Entry filter: ${ec.reasons.join("; ")}`); return; }
     if (open.find((o: any) => o.mint === t.mint)) { await skip("Already holding this token"); return; }
     if (open.length >= cr.max_open_positions) { await skip("Max open positions reached"); return; }
-    const sol = await solUsd();
     if (!sol) { await skip("No SOL price"); return; }
     if (cash < cr.buy_sol * sol * 1.01) { await skip("Not enough simulated cash"); return; }
-    const q = await quoteBuyTokens(t.mint, cr.buy_sol, lc.slippage_bps);
     if (!q || !(q.tokens > 0)) { await skip("No Jupiter route at fill time (a live buy would fail too)"); return; }
     const cost = (cr.buy_sol + q.feeSol) * sol; // same SOL size live spends, plus the network fees Ultra quoted
     const fill = cost / q.tokens;
@@ -333,10 +369,11 @@ async function paperExecute(t: any, cfg: any, price: number | null) {
     await db.from("sol_paper_ledger").insert({ ...base, type: "buy", usd: cost, price_usd: fill,
       note: `SIMULATED buy ${cr.buy_sol} SOL -> ${fmt(q.tokens, 0)} via a real Jupiter quote; effective ${usd(fill)} vs market ${usd(price)} (${fmt((fill / price - 1) * 100, 1)}% total cost)` });
   } else if (t.kind === "sell" && p.copy_sells) {
+    const { open } = await paperState(cfg);
     const pos = open.find((o: any) => o.mint === t.mint && o.wallet === t.wallet);
     if (!pos) return;
     const frac = t.exit_type === "FULL" ? 1 : Math.min(1, Math.max(0, (t.exit_pct ?? 100) / 100));
-    await paperSell(pos, frac, price, cfg, base, `${t.exit_type ?? ""} copy sell`);
+    await paperSell(pos, frac, price, cfg, { ...base, delay_seconds: delayNow }, `${t.exit_type ?? ""} copy sell`);
   }
 }
 // Sell `frac` of a paper position's remaining tokens: a real Jupiter quote for that amount, minus the
@@ -344,13 +381,15 @@ async function paperExecute(t: any, cfg: any, price: number | null) {
 async function paperSell(pos: any, frac: number, price: number, cfg: any, base: any, reason: string, extra: any = {}) {
   const p = cfg.paper;
   const q = Number(pos.qty_open) * frac;
-  const sol = await solUsd();
+  const [sol, out] = await Promise.all([
+    solUsd(),
+    pos.decimals != null ? quoteSellSol(pos.mint, q, Number(pos.decimals), Math.max(liveCfg(cfg).slippage_bps, 2000)).catch(() => null) : null,
+  ]);
+  // A copy sell passes delay_seconds as a function so it is read when the quote is in hand.
+  if (typeof base.delay_seconds === "function") base = { ...base, delay_seconds: base.delay_seconds() };
   const prioUsd = sol ? p.priority_fee_sol * sol : 0;
   let proceeds: number | null = null, how = "Jupiter quote";
-  if (pos.decimals != null && sol) {
-    const out = await quoteSellSol(pos.mint, q, Number(pos.decimals), Math.max(liveCfg(cfg).slippage_bps, 2000));
-    if (out != null) proceeds = Math.max(0, (out.sol - out.feeSol) * sol);
-  }
+  if (out != null && sol) proceeds = Math.max(0, (out.sol - out.feeSol) * sol);
   if (proceeds == null) {
     how = "ESTIMATED, no Jupiter route";
     proceeds = Math.max(0, q * price * (1 - p.slippage_pct / 100) * (1 - p.fee_pct / 100) - prioUsd);
@@ -443,9 +482,14 @@ async function jupSwap(quote: any, kp: Keypair): Promise<string> {
 }
 // ---------- RugCheck holder data for the entry filter ----------
 const rugCache: Record<string, { at: number; r: RugInfo | null }> = {};
-async function rugReport(mint: string): Promise<RugInfo | null> {
+const rugInflight: Record<string, Promise<RugInfo | null>> = {};
+function rugReport(mint: string): Promise<RugInfo | null> {
   const c = rugCache[mint];
-  if (c && Date.now() - c.at < 10 * 60e3) return c.r;
+  if (c && Date.now() - c.at < 10 * 60e3) return Promise.resolve(c.r);
+  // A lookup already under way (e.g. started by the webhook fast path) is shared, not repeated.
+  return (rugInflight[mint] ??= rugFetch(mint).finally(() => { delete rugInflight[mint]; }));
+}
+async function rugFetch(mint: string): Promise<RugInfo | null> {
   let r: RugInfo | null = null;
   try {
     const res = await fetch(`https://api.rugcheck.xyz/v1/tokens/${mint}/report`, { headers: { accept: "application/json" } });
@@ -769,7 +813,7 @@ async function processWallet(w: any, cfg: any, budget: { left: number }) {
 
 async function recordTrade(w: any, signature: string, p: any, cfg: any) {
   const blockIso = p.blockTime ? new Date(p.blockTime * 1000).toISOString() : null;
-  const sol = await solUsd();
+  const sol = await solUsd(); // cached for a minute, so normally instant
   let solValue: number | null = null;
   let quote = "SOL";
   let quoteAmount: number | null = null;
@@ -791,8 +835,9 @@ async function recordTrade(w: any, signature: string, p: any, cfg: any) {
   let mk: Market | undefined;
   let risk: string[] | null = null;
   if (isAlertable) {
-    mk = (await dexPairs([p.mint]))[p.mint];
-    risk = riskFlags(mk, await mintAuthorities(p.mint), solValue, sol);
+    const [pairs, auth] = await Promise.all([dexPairs([p.mint]), mintAuthorities(p.mint)]); // in parallel, for speed
+    mk = pairs[p.mint];
+    risk = riskFlags(mk, auth, solValue, sol);
   }
   let alertStatus = "none";
   if (isAlertable) {
@@ -1002,6 +1047,7 @@ async function tickInner() {
   const started = new Date();
   const cfg = await getRow("config");
   const health = await getRow("health");
+  await loadRpcFallback();
   try {
     if (health.last_tick_at && Date.now() - Date.parse(health.last_tick_at) > 10 * 60e3) {
       const mins = Math.round((Date.now() - Date.parse(health.last_tick_at)) / 60e3);
@@ -1039,7 +1085,7 @@ async function tickInner() {
     try { if (await dailySummary(cfg)) results["daily_summary"] = "sent"; } catch (e) { await logEvent("summary_error", clean(e), "warn"); }
     const alerts = await deliverAlerts(cfg);
     await setRow("health", { last_tick_at: started.toISOString(), last_tick_ok: true, last_tick_error: null,
-      last_tick_ms: Date.now() - started.getTime(), last_results: results, last_alerts: alerts, rpc: RPC_URL.replace(/api-key=[^&]+/, "api-key=***") });
+      last_tick_ms: Date.now() - started.getTime(), last_results: results, last_alerts: alerts, rpc: rpcUrlNow().replace(/api-key=[^&]+/, "api-key=***") });
     return { ok: true, results, alerts };
   } catch (e) {
     await setRow("health", { ...health, last_tick_at: started.toISOString(), last_tick_ok: false, last_tick_error: clean(e) });
@@ -1148,9 +1194,9 @@ async function heliusSwapPage(wallet: string, cutoff: number, before: string | n
   for (let i = 0; i < 4; i++) {
     try {
       const r = await fetch(u);
-      if (r.status === 429) {
-        const body = await r.clone().text().catch(() => "");
-        if (/max usage/i.test(body)) { await markHeliusOut("history API: max usage reached"); throw new Error("Helius credits used up"); }
+      if (r.status === 429 && /max usage/i.test(await r.clone().text().catch(() => ""))) {
+        await coolHelius(429, true);
+        throw new Error("Helius credits used up (max usage reached)");
       }
       if (r.status === 429 || r.status >= 500) throw new Error(`Helius HTTP ${r.status}`);
       const j = await r.json();
@@ -1170,7 +1216,8 @@ async function heliusSwapPage(wallet: string, cutoff: number, before: string | n
 
 async function researchStep() {
   if (!HELIUS_KEY) return { skipped: "HELIUS_API_KEY not set" };
-  if (heliusOut()) return { skipped: "Helius credits used up; research paused" };
+  await loadRpcFallback();
+  if (heliusExhausted()) return { skipped: "Helius credits used up; research paused" };
   const { data: r } = await db.from("sol_research").select("*").in("status", ["queued", "collecting", "parsing"])
     .order("requested_at").order("wallet").limit(1).maybeSingle();
   if (!r) return { idle: true };
@@ -1257,9 +1304,9 @@ async function researchStep() {
     let tracked = false;
     const { data: tw } = await db.from("sol_wallets").select("*").eq("address", r.wallet).maybeSingle();
     if (tw?.evidence?.provisional && tw.status === "active") tracked = await settleProvisional(r, metrics, tw);
-    else if (metrics.assessment.qualifies) tracked = await autoTrack(r, metrics);
+    else if (metrics.assessment.watch) tracked = await autoTrack(r, metrics);
     await researchSummaryIfFinished();
-    return { wallet: r.label, phase: "done", qualifies: metrics.assessment.qualifies, tracked };
+    return { wallet: r.label, phase: "done", qualifies: metrics.assessment.qualifies, watch: metrics.assessment.watch, tracked };
   } catch (e) {
     const attempts = (r.attempts ?? 0) + 1;
     await db.from("sol_research").update({
@@ -1269,44 +1316,55 @@ async function researchStep() {
   }
 }
 
-// A trader that passes every research check goes straight onto the watch list (max 5 active),
-// with its evidence stored on the wallet row, and the owner is told in Telegram.
+// A wallet that passes every CORE research check goes onto the paper watch list (max 5 active), with
+// its evidence stored on the wallet row, and the owner is told in Telegram. "verified" = every rule
+// passed; "watch" = core rules passed, cautions listed. Neither tier copies with real money: that needs
+// traderScore() eligibility from paper results plus the owner's Telegram approval (copy_live).
 const solStr = (n: number | null | undefined) => (n == null ? "n/a" : `${n > 0 ? "+" : ""}${Number(n).toFixed(2)} SOL`);
+const tierOf = (m: any) => (m.assessment.qualifies ? "verified" : "watch");
+const researchSummaryLine = (m: any) => `${m.assessment.passed}/${m.assessment.total} checks · 30d ${solStr(m.d30.realized_sol)} · 60d ${solStr(m.d60.realized_sol)} · 90d ${solStr(m.d90.realized_sol)} realized · win ${m.d90.win_rate_pct}% · median buy ${m.median_buy_sol} SOL`;
+// Who gives up a slot for a new candidate: provisional (unresearched) first, then — only for a verified
+// newcomer — a watch-tier wallet. A wallet copying with real money is never displaced automatically.
+function displaceable(active: any[], newTier: string) {
+  const free = active.filter((w) => !w.copy_live);
+  return free.find((w) => w.evidence?.provisional) ??
+    (newTier === "verified" ? free.find((w) => w.evidence?.tier === "watch") : undefined);
+}
 async function autoTrack(r: any, m: any): Promise<boolean> {
   const cfg = await getRow("config");
   const { data: existing } = await db.from("sol_wallets").select("address,status").eq("address", r.wallet).maybeSingle();
   if (existing && existing.status === "active") return false;
-  const { count } = await db.from("sol_wallets").select("*", { count: "exact", head: true }).eq("status", "active");
-  const summary = `${m.assessment.passed}/${m.assessment.total} checks · 30d ${solStr(m.d30.realized_sol)} · 60d ${solStr(m.d60.realized_sol)} · 90d ${solStr(m.d90.realized_sol)} realized · win ${m.d90.win_rate_pct}% · median buy ${m.median_buy_sol} SOL`;
-  if ((count ?? 0) >= 5) {
-    // Full: a verified trader takes the place of a provisional one (one whose research is not done first).
-    const { data: prov } = await db.from("sol_wallets").select("address,label,evidence").eq("status", "active");
-    const provisional = (prov ?? []).filter((w: any) => w.evidence?.provisional);
-    if (provisional.length) {
-      const victim = provisional[0];
-      await db.from("sol_wallets").update({ status: "paused", last_error: `Replaced by verified trader ${r.label}` }).eq("address", victim.address);
-      await logEvent("wallet", `Paused provisional ${victim.label} to make room for verified ${r.label}`, "info", victim.address);
-      if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, `🔁 Swapped out provisional <b>${esc(victim.label)}</b> for verified <b>${esc(r.label)}</b>.`).catch(() => {});
+  const tier = tierOf(m);
+  const { data: active } = await db.from("sol_wallets").select("address,label,evidence,copy_live").eq("status", "active");
+  const summary = researchSummaryLine(m);
+  if ((active ?? []).length >= 5) {
+    const victim = displaceable(active ?? [], tier);
+    if (victim) {
+      await db.from("sol_wallets").update({ status: "paused", last_error: `Replaced by ${tier} trader ${r.label}` }).eq("address", victim.address);
+      await logEvent("wallet", `Paused ${victim.label} to make room for ${tier} ${r.label}`, "info", victim.address);
+      if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, `🔁 Swapped out <b>${esc(victim.label)}</b> for ${tier} <b>${esc(r.label)}</b>.`).catch(() => {});
       return await autoTrack(r, m);
     }
-    await logEvent("research", `${r.label} qualifies but 5 wallets are already tracked`, "info", r.wallet);
-    if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, `✅ <b>${esc(r.label)}</b> passed research but you already track 5 wallets. Swap it in from the dashboard if you want it.\n${esc(summary)}`).catch(() => {});
+    await logEvent("research", `${r.label} qualifies (${tier}) but 5 wallets are already tracked`, "info", r.wallet);
+    if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, `✅ <b>${esc(r.label)}</b> passed research (${tier}) but you already track 5 wallets. Swap it in from the dashboard if you want it.\n${esc(summary)}`).catch(() => {});
     return false;
   }
+  const label = String(r.label).replace(/\s*\((provisional|watch)[^)]*\)$/i, "") + (tier === "watch" ? " (watch)" : "");
   await db.from("sol_wallets").upsert({
-    address: r.wallet, label: r.label, status: "active", source: r.source ?? "research",
-    evidence: { summary, researched_at: new Date().toISOString(), source: r.source, source_snapshot: r.source_snapshot, metrics: m },
+    address: r.wallet, label, status: "active", source: r.source ?? "research",
+    evidence: { tier, summary, cautions: m.assessment.cautions, researched_at: new Date().toISOString(), source: r.source, source_snapshot: r.source_snapshot, metrics: m },
     last_signature: null, consecutive_errors: 0, last_error: null,
   });
-  await logEvent("wallet", `Auto-tracked ${r.label} after passing all research checks`, "info", r.wallet);
+  await logEvent("wallet", `Auto-tracked ${label} (${tier}) after research`, "info", r.wallet);
   if (TG_TOKEN && cfg.telegram_chat_id) {
     await tgSend(cfg.telegram_chat_id, [
-      `👀 <b>Now tracking ${esc(r.label)}</b>`,
+      `👀 <b>Now paper-watching ${esc(label)}</b>${tier === "verified" ? " — passed every check" : ""}`,
       `<code>${esc(r.wallet)}</code>`,
       esc(summary),
+      ...(m.assessment.cautions.length ? [`Cautions: ${esc(m.assessment.cautions.join("; "))}`] : []),
       `Max drawdown ${solStr(m.max_drawdown_sol)} · median hold ${m.median_hold_seconds ?? "n/a"}s · ${m.round_trips_under_60s_pct ?? "n/a"}% flips under 60s`,
       `<a href="https://gmgn.ai/sol/address/${esc(r.wallet)}">GMGN wallet</a>`,
-      "<i>Alerts on its buys (0.5 SOL+) and sells start now. Monitoring only.</i>",
+      "<i>Paper copies start now. Real money only after 20+ profitable paper copies and your approval.</i>",
     ].join("\n")).catch(() => {});
   }
   return true;
@@ -1315,15 +1373,16 @@ async function autoTrack(r: any, m: any): Promise<boolean> {
 // Pass: it becomes a verified wallet. Fail: it is paused and the owner is told which check it failed.
 async function settleProvisional(r: any, m: any, w: any): Promise<boolean> {
   const cfg = await getRow("config");
-  const summary = `${m.assessment.passed}/${m.assessment.total} checks · 30d ${solStr(m.d30.realized_sol)} · 60d ${solStr(m.d60.realized_sol)} · 90d ${solStr(m.d90.realized_sol)} realized · win ${m.d90.win_rate_pct}% · median buy ${m.median_buy_sol} SOL`;
-  const label = String(w.label).replace(/\s*\(provisional\)$/i, "");
-  if (m.assessment.qualifies) {
-    await db.from("sol_wallets").update({ label, evidence: { summary, researched_at: new Date().toISOString(), source: r.source, source_snapshot: r.source_snapshot, metrics: m } }).eq("address", w.address);
-    await logEvent("wallet", `${label} confirmed by research`, "info", w.address);
-    if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, `✅ <b>${esc(label)}</b> passed research and stays on the watch list.\n${esc(summary)}`).catch(() => {});
+  const summary = researchSummaryLine(m);
+  const tier = tierOf(m);
+  const label = String(w.label).replace(/\s*\((provisional|watch)[^)]*\)$/i, "") + (tier === "watch" ? " (watch)" : "");
+  if (m.assessment.watch) {
+    await db.from("sol_wallets").update({ label, evidence: { tier, summary, cautions: m.assessment.cautions, researched_at: new Date().toISOString(), source: r.source, source_snapshot: r.source_snapshot, metrics: m } }).eq("address", w.address);
+    await logEvent("wallet", `${label} confirmed by research (${tier})`, "info", w.address);
+    if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, `✅ <b>${esc(label)}</b> passed research (${tier}) and stays on the paper watch list.\n${esc(summary)}${m.assessment.cautions.length ? `\nCautions: ${esc(m.assessment.cautions.join("; "))}` : ""}`).catch(() => {});
     return true;
   }
-  const fail = m.assessment.rules.find((x: any) => !x.pass);
+  const fail = m.assessment.rules.find((x: any) => !x.pass && x.core);
   await db.from("sol_wallets").update({ status: "paused", last_error: `Failed research: ${fail?.rule ?? ""}`, evidence: { ...w.evidence, research_failed: true, summary, metrics: m } }).eq("address", w.address);
   await logEvent("wallet", `Paused provisional ${label}: failed "${fail?.rule}" (${fail?.detail})`, "warn", w.address);
   if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, `⏸ Stopped watching <b>${esc(label)}</b>. It failed research: ${esc(fail?.rule ?? "")} (${esc(fail?.detail ?? "")}).\n${esc(summary)}`).catch(() => {});
@@ -1339,18 +1398,23 @@ async function researchSummaryIfFinished() {
   if (sent.batch === batch) return;
   const cfg = await getRow("config");
   const passed = all.filter((x: any) => x.metrics?.assessment?.qualifies);
+  const ranked = rankWatch(all);
   const { data: active } = await db.from("sol_wallets").select("label").eq("status", "active");
+  const profitLine = (x: any) => `${esc(x.label)} (${x.metrics.assessment.passed}/${x.metrics.assessment.total}, 90d ${solStr(x.metrics.d90.realized_sol)})`;
   const lines = [
     `📋 <b>Trader research finished</b> — ${all.length} wallets checked on 90 days of on-chain swaps`,
-    passed.length ? `Passed all checks: ${passed.map((x: any) => esc(x.label)).join(", ")}` : "No wallet passed every check, so none were added. I'd rather track nobody than an unproven trader.",
-    `Now tracking: ${(active ?? []).map((w: any) => esc(w.label)).join(", ") || "none"}`,
-    ...all.filter((x: any) => !x.metrics?.assessment?.qualifies).map((x: any) => {
+    ranked.length
+      ? `Profitable and copyable (core checks passed): ${ranked.map(profitLine).join(", ")}`
+      : "No wallet passed the core checks (history, profit over 30/60/90 days, 20+ closed trades, copyable size, still active).",
+    passed.length ? `Passed every check: ${passed.map((x: any) => esc(x.label)).join(", ")}` : "",
+    `Now paper-watching: ${(active ?? []).map((w: any) => esc(w.label)).join(", ") || "none"}`,
+    ...all.filter((x: any) => !x.metrics?.assessment?.watch).map((x: any) => {
       const a = x.metrics?.assessment;
-      const firstFail = a?.rules?.find((rr: any) => !rr.pass);
+      const firstFail = a?.rules?.find((rr: any) => !rr.pass && rr.core !== false);
       return `• ${esc(x.label)}: ${a ? `${a.passed}/${a.total}` : x.status}${firstFail ? ` — failed “${esc(firstFail.rule)}” (${esc(firstFail.detail)})` : ""}`;
     }),
   ];
-  if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, lines.join("\n").slice(0, 3900)).catch(() => {});
+  if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, lines.filter(Boolean).join("\n").slice(0, 3900)).catch(() => {});
   await setRow("research_summary", { batch, sent_at: new Date().toISOString(), passed: passed.map((x: any) => x.label) });
 }
 
@@ -1440,7 +1504,8 @@ async function geckoTrendingPools(rules: EntryRules = ENTRY_DEFAULTS): Promise<a
 }
 async function discoverStep() {
   if (!HELIUS_KEY) return { skipped: "HELIUS_API_KEY not set" };
-  if (heliusOut()) return { skipped: "Helius credits used up; discovery paused" };
+  await loadRpcFallback();
+  if (heliusExhausted()) return { skipped: "Helius credits used up; discovery paused" };
   const started = Date.now();
   let st = await getRow("discovery");
   if (!st.pools || st.done) {
@@ -1589,6 +1654,34 @@ async function syncHeliusWebhook(addresses: string[]) {
   await logEvent("realtime", `Helius instant trigger now watching ${want.length} wallet(s)`);
   return { ok: true, id: j.webhookID, wallets: want.length, updated: true };
 }
+// Fast path: the raw webhook body already holds the full confirmed transaction(s), so a copy is
+// recorded straight from it, without first re-reading every wallet's history over RPC. That saves
+// roughly a second per copy. recordTrade() is idempotent per (signature, wallet), so the cursor run
+// that follows only confirms what was already recorded, and remains the backup if this path fails.
+async function fastPathFromWebhook(payload: any): Promise<number> {
+  const txs: any[] = Array.isArray(payload) ? payload : payload ? [payload] : [];
+  if (!txs.length) return 0;
+  const [cfg, { data: wallets }] = await Promise.all([
+    getRow("config"), db.from("sol_wallets").select("*").eq("status", "active"),
+  ]);
+  const byAddr = new Map((wallets ?? []).map((w: any) => [w.address, w]));
+  let n = 0;
+  await Promise.all(txs.map(async (tx) => {
+    const sig = tx?.transaction?.signatures?.[0];
+    if (!sig || !tx.meta || tx.meta.err) return;
+    const keys: string[] = (tx.transaction.message?.accountKeys ?? []).map((k: any) => (typeof k === "string" ? k : k?.pubkey));
+    for (const addr of keys) {
+      const w = byAddr.get(addr);
+      if (!w) continue;
+      const p = parseSwap(tx, addr);
+      if (p.kind !== "buy" && p.kind !== "sell") continue;
+      if (p.kind === "buy" && Math.abs(p.solDelta) >= cfg.min_buy_sol) prefetchBuy(p.mint, cfg);
+      await recordTrade(w, sig, p, cfg);
+      n++;
+    }
+  }));
+  return n;
+}
 // Runs after a webhook: one full run now, then fills paper orders as soon as each is due
 // (sell copies after exec_delay_seconds, buys after the confirm-hold check), for up to ~2 minutes.
 async function realtimeRun(received: number) {
@@ -1611,14 +1704,21 @@ async function realtimeRun(received: number) {
   }
 }
 
+// The secrets row changes rarely; a warm worker reuses it for 30 s instead of a DB read per request.
+let secretsCache: { at: number; v: any } | null = null;
+async function secretsCached() {
+  if (secretsCache && Date.now() - secretsCache.at < 30_000) return secretsCache.v;
+  const v = await getRow("secrets");
+  secretsCache = { at: Date.now(), v };
+  return v;
+}
 // ---------- HTTP ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/sol-tracker/, "") || "/";
   try {
-    const [secrets, prov] = await Promise.all([getRow("secrets"), getRow("provider")]);
-    HELIUS_OUT_UNTIL = Math.max(HELIUS_OUT_UNTIL, Date.parse(prov.helius_out_until ?? "") || 0);
+    const secrets = await secretsCached();
     applyKeys(secrets);
     if (path === "/research/step") {
       if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);
@@ -1630,8 +1730,12 @@ Deno.serve(async (req) => {
     }
     if (path === "/webhook/helius" && req.method === "POST") {
       if (!secrets.helius_webhook_secret || req.headers.get("authorization") !== secrets.helius_webhook_secret) return json({ error: "unauthorized" }, 401);
-      await req.body?.cancel().catch(() => {});
-      const job = realtimeRun(Date.now()).catch((e) => logEvent("realtime_error", clean(e), "error"));
+      const received = Date.now();
+      const payload = await req.json().catch(() => null);
+      const job = fastPathFromWebhook(payload)
+        .catch((e) => logEvent("realtime_error", `fast path: ${clean(e)}`, "warn"))
+        .then(() => realtimeRun(received))
+        .catch((e) => logEvent("realtime_error", clean(e), "error"));
       const rt = (globalThis as any).EdgeRuntime;
       if (rt?.waitUntil) rt.waitUntil(job); else await job;
       return json({ ok: true });
@@ -1820,6 +1924,22 @@ Deno.serve(async (req) => {
       if (error) throw error;
       await logEvent("research", `Queued ${rows.length} wallet(s) for 90-day research`);
       return json({ ok: true, queued: rows.length, helius_key_set: !!HELIUS_KEY });
+    }
+    if (path === "/research/promote" && req.method === "POST") {
+      // Re-assess finished research with the current rules and fill the paper watch list, best first.
+      const { data: done } = await db.from("sol_research").select("*").eq("status", "done");
+      for (const r of done ?? []) {
+        if (!r.metrics?.d90) continue;
+        r.metrics.assessment = assess(r.metrics, RESEARCH_DAYS, Math.floor(Date.parse(r.requested_at) / 1000));
+        await db.from("sol_research").update({ metrics: r.metrics }).eq("wallet", r.wallet);
+      }
+      const out: any[] = [];
+      for (const r of rankWatch(done ?? [])) {
+        const { data: w } = await db.from("sol_wallets").select("*").eq("address", r.wallet).maybeSingle();
+        const tracked = w?.evidence?.provisional && w.status === "active" ? await settleProvisional(r, r.metrics, w) : await autoTrack(r, r.metrics);
+        out.push({ wallet: r.wallet, label: r.label, tier: tierOf(r.metrics), passed: r.metrics.assessment.passed, d90: r.metrics.d90.realized_sol, tracked });
+      }
+      return json({ ok: true, candidates: out });
     }
     if (path === "/research" && req.method === "GET") {
       const { data } = await db.from("sol_research").select("*").order("requested_at");
