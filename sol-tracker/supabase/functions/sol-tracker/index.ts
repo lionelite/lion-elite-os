@@ -286,7 +286,17 @@ const buyPrefetch: Record<string, { at: number; sol: number; q: Promise<{ tokens
 function prefetchBuy(mint: string, cfg: any) {
   const sol = copyRules(cfg).buy_sol;
   buyPrefetch[mint] = { at: Date.now(), sol, q: quoteBuyTokens(mint, sol, liveCfg(cfg).slippage_bps).catch(() => null) };
-  if (needsRug(entryRules(cfg))) rugReport(mint).catch(() => null);
+  dexPairsFast(mint).catch(() => null);
+  mintDecimals(mint).catch(() => null);
+  rugReport(mint).catch(() => null); // both strategies use the rug check
+}
+const marketPrefetch: Record<string, { at: number; p: Promise<Record<string, Market>> }> = {};
+function dexPairsFast(mint: string): Promise<Record<string, Market>> {
+  const pf = marketPrefetch[mint];
+  if (pf && Date.now() - pf.at < 5000) return pf.p;
+  const p = dexPairs([mint]);
+  marketPrefetch[mint] = { at: Date.now(), p };
+  return p;
 }
 function quoteBuyFast(mint: string, sol: number, bps: number) {
   const pf = buyPrefetch[mint];
@@ -350,8 +360,10 @@ async function paperExecute(t: any, cfg: any, price: number | null) {
   const lc = liveCfg(cfg);
   // delay_seconds = trader's block time -> the moment our fill price is fixed (the quote is in hand).
   const delayNow = () => (t.block_time ? (Date.now() - Date.parse(t.block_time)) / 1000 : null);
+  const lat = () => ({ block_to_recv_s: t._recv && t.block_time ? Math.round((t._recv - Date.parse(t.block_time)) / 100) / 10 : null,
+    recv_to_fill_ms: t._recv ? Date.now() - t._recv : null, path: t._recv ? "webhook" : "poll" });
   const base: any = { wallet: t.wallet, mint: t.mint, symbol: t.token_symbol, source_signature: t.signature, delay_seconds: delayNow() };
-  const skip = (note: string) => db.from("sol_paper_ledger").insert({ ...base, delay_seconds: delayNow(), type: "skip", note });
+  const skip = (note: string) => db.from("sol_paper_ledger").insert({ ...base, delay_seconds: delayNow(), latency: lat(), type: "skip", note });
   if (!price) { await skip("No price available at detection"); return; }
   if (t.kind === "buy") {
     // Speed: the entry filter, paper state, SOL price and the Jupiter quote are independent, so they
@@ -375,7 +387,7 @@ async function paperExecute(t: any, cfg: any, price: number | null) {
       wallet: t.wallet, mint: t.mint, symbol: t.token_symbol, source_signature: t.signature,
       entry_price_usd: fill, qty: q.tokens, qty_open: q.tokens, cost_usd: cost, decimals: q.dec,
     });
-    await db.from("sol_paper_ledger").insert({ ...base, type: "buy", usd: cost, price_usd: fill,
+    await db.from("sol_paper_ledger").insert({ ...base, latency: lat(), type: "buy", usd: cost, price_usd: fill,
       note: `SIMULATED buy ${cr.buy_sol} SOL -> ${fmt(q.tokens, 0)} via a real Jupiter quote; effective ${usd(fill)} vs market ${usd(price)} (${fmt((fill / price - 1) * 100, 1)}% total cost)` });
   } else if (t.kind === "sell" && p.copy_sells) {
     const { open } = await paperState(cfg);
@@ -702,7 +714,10 @@ async function liveExecute(cfg: any) {
         // Reserve the spend before sending, so the cap holds even if this tick dies mid-flight.
         await db.from("sol_live_orders").update({ sol_amount: rules.buy_sol }).eq("id", o.id);
         const sw = await liveSwap(WSOL, o.mint, lamports, kp);
-        await db.from("sol_live_orders").update({ status: "sent", tx_signature: sw.sig, token_amount: sw.outAmount, updated_at: new Date().toISOString() }).eq("id", o.id);
+        const recv = Number(o.trade?._recv) || null;
+        await db.from("sol_live_orders").update({ status: "sent", tx_signature: sw.sig, token_amount: sw.outAmount, updated_at: new Date().toISOString(),
+          latency: { block_to_sent_s: t.block_time ? Math.round((Date.now() - Date.parse(t.block_time)) / 100) / 10 : null,
+            recv_to_sent_ms: recv ? Date.now() - recv : null, path: recv ? "webhook" : "poll" } }).eq("id", o.id);
         await logEvent("live", `BUY sent (${sw.via}): ${rules.buy_sol} SOL -> ${o.symbol ?? o.mint}`, "info", o.wallet);
       } else {
         const { data: pos } = await db.from("sol_live_positions").select("*").eq("mint", o.mint).eq("status", "open").maybeSingle();
@@ -834,7 +849,7 @@ async function processWallet(w: any, cfg: any, budget: { left: number }) {
   return { processed, backlog: all.length - processed };
 }
 
-async function recordTrade(w: any, signature: string, p: any, cfg: any) {
+async function recordTrade(w: any, signature: string, p: any, cfg: any, recvAt: number | null = null) {
   const blockIso = p.blockTime ? new Date(p.blockTime * 1000).toISOString() : null;
   const sol = await solUsd(); // cached for a minute, so normally instant
   let solValue: number | null = null;
@@ -858,7 +873,7 @@ async function recordTrade(w: any, signature: string, p: any, cfg: any) {
   let mk: Market | undefined;
   let risk: string[] | null = null;
   if (isAlertable) {
-    const [pairs, auth] = await Promise.all([dexPairs([p.mint]), mintAuthorities(p.mint)]); // in parallel, for speed
+    const [pairs, auth] = await Promise.all([dexPairsFast(p.mint), mintAuthorities(p.mint)]); // in parallel, shared with the fast path
     mk = pairs[p.mint];
     risk = riskFlags(mk, auth, solValue, sol);
   }
@@ -880,12 +895,16 @@ async function recordTrade(w: any, signature: string, p: any, cfg: any) {
   if (error) throw error;
   if (!data?.length) return;
   const qualifies = (p.kind === "buy" && (solValue ?? 0) >= cfg.min_buy_sol) || p.kind === "sell";
-  if (isAlertable && qualifies && w.status === "active") {
-    try { await paperOnTrade(row, cfg); } catch (e) { await logEvent("paper_error", clean(e), "warn", w.address); }
-  }
-  if (isAlertable && w.status === "active") {
-    try { await liveOnTrade(row, w, cfg); } catch (e) { await logEvent("live_error", clean(e), "error", w.address); }
-  }
+  // _recv travels with the copy so every fill can report how long WE took (exact ms) separately
+  // from how long the trade took to reach us (block time is whole seconds, so that part is +-1 s).
+  const tr = { ...row, _recv: recvAt };
+  // Paper and live run side by side, not one after the other.
+  await Promise.all([
+    isAlertable && qualifies && w.status === "active"
+      ? paperOnTrade(tr, cfg).catch((e) => logEvent("paper_error", clean(e), "warn", w.address)) : null,
+    isAlertable && w.status === "active"
+      ? liveOnTrade(tr, w, cfg).catch((e) => logEvent("live_error", clean(e), "error", w.address)) : null,
+  ]);
 }
 
 async function deliverAlerts(cfg: any) {
@@ -1729,7 +1748,7 @@ async function syncHeliusWebhook(addresses: string[]) {
 // recorded straight from it, without first re-reading every wallet's history over RPC. That saves
 // roughly a second per copy. recordTrade() is idempotent per (signature, wallet), so the cursor run
 // that follows only confirms what was already recorded, and remains the backup if this path fails.
-async function fastPathFromWebhook(payload: any): Promise<number> {
+async function fastPathFromWebhook(payload: any, recvAt: number = Date.now()): Promise<number> {
   const txs: any[] = Array.isArray(payload) ? payload : payload ? [payload] : [];
   if (!txs.length) return 0;
   const [cfg, { data: wallets }] = await Promise.all([
@@ -1747,7 +1766,10 @@ async function fastPathFromWebhook(payload: any): Promise<number> {
       const p = parseSwap(tx, addr);
       if (p.kind !== "buy" && p.kind !== "sell") continue;
       if (p.kind === "buy" && Math.abs(p.solDelta) >= cfg.min_buy_sol) prefetchBuy(p.mint, cfg);
-      await recordTrade(w, sig, p, cfg);
+      await recordTrade(w, sig, p, cfg, recvAt);
+      // Live: execute right here, not on the next tick (orders are claimed atomically, so the
+      // cursor run that follows cannot submit the same copy twice).
+      if (w.copy_live) await liveExecute(cfg).catch((e) => logEvent("live_error", `fast path: ${clean(e)}`, "error", addr));
       n++;
     }
   }));
@@ -1803,7 +1825,7 @@ Deno.serve(async (req) => {
       if (!secrets.helius_webhook_secret || req.headers.get("authorization") !== secrets.helius_webhook_secret) return json({ error: "unauthorized" }, 401);
       const received = Date.now();
       const payload = await req.json().catch(() => null);
-      const job = fastPathFromWebhook(payload)
+      const job = fastPathFromWebhook(payload, received)
         .catch((e) => logEvent("realtime_error", `fast path: ${clean(e)}`, "warn"))
         .then(() => realtimeRun(received))
         .catch((e) => logEvent("realtime_error", clean(e), "error"));

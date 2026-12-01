@@ -244,3 +244,24 @@ so the two can be compared on our own fills before real money follows either.
   copying changes that.
 - **Promotion to real money is unchanged:** 20+ paper trades, net positive, average ≥ +2% per trade (a
   floor, not a target), then the owner's tap in Telegram. The daily summary shows results per strategy.
+
+## Copy speed: target under 1 second (owner priority 2026-12-01)
+
+Measured with Helius webhooks working (2026-11-25 to 11-30): trader's block → our paper fill price,
+median 2.4–2.9 s, best 1.4 s. Of that, 2 s was our own confirm-hold. Changes:
+
+- **Confirm-hold 2 s → 0** and paper exec delay → 0 (config). The fast-flip skip no longer applies.
+- **Parallel buy path:** the moment the webhook is parsed, the Jupiter quote, DexScreener market data,
+  mint decimals and RugCheck report all start at once (`prefetchBuy`, `dexPairsFast`). `recordTrade`
+  reuses the same in-flight lookups, and paper and live run side by side.
+- **Live executes from the webhook fast path** instead of waiting for the next tick (previously up to
+  60 s for live). Orders are still claimed atomically.
+- **Measured on every copy:** `sol_paper_ledger.latency` / `sol_live_orders.latency` record
+  `block_to_recv_s` (Helius delivery, ±1 s because block time is whole seconds) and
+  `recv_to_fill_ms` / `recv_to_sent_ms` (our processing, exact).
+
+What software alone cannot remove: Helius webhooks fire at *confirmed* commitment, typically about
+0.5–1.5 s after the trader's slot. Getting consistently under 1 s end to end needs a streamed feed
+(Helius LaserStream / Yellowstone gRPC at *processed* commitment) read by an always-on worker, because an
+edge function cannot hold a stream open. That is a paid Helius tier plus an always-running service (for
+example a Render background worker), which is an owner spending decision.
