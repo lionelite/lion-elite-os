@@ -40,7 +40,17 @@ def explain_health(report: dict) -> dict:
     err = report.get("lastError")
     if isinstance(err, dict) and err.get("message"):
         lines.append(f"Last error ({err.get('source')}, {err.get('at')}): {err['message']}")
-    verdict = {"healthy": "ok", "degraded": "watch", "failing": "act", "unknown": "check"}.get(status, "check")
+    # The service calls itself healthy when the scheduler ticks and runs finish,
+    # even when every run sends nothing because no clinic qualifies. That is the
+    # failure that actually happened (147 sends on 2026-11-23, 0 on 2026-11-30),
+    # so judge supply separately.
+    live = report.get("lastLiveRun") or {}
+    qualified = live.get("qualified")
+    if isinstance(qualified, (int, float)) and qualified == 0 and status == "healthy":
+        status = "starved"
+        lines.append("Issue: the last live run qualified 0 clinics. Sending is idle for lack of eligible leads, "
+                     "not because anything is broken.")
+    verdict = {"healthy": "ok", "degraded": "watch", "starved": "act", "failing": "act", "unknown": "check"}.get(status, "check")
     return {"status": status, "verdict": verdict, "summary": lines or [f"Status: {status}"]}
 
 
