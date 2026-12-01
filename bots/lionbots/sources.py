@@ -219,6 +219,8 @@ def dex_token_prices(mints: list[str], opener=None) -> dict[str, dict]:
                 price = float(p.get("priceUsd"))
             except (TypeError, ValueError):
                 continue
-            out[mint] = {"price_usd": price, "liquidity_usd": liq,
+            created = p.get("pairCreatedAt")
+            age_h = round((datetime.now(timezone.utc).timestamp() * 1000 - created) / 3_600_000, 1) if created else None
+            out[mint] = {"price_usd": price, "liquidity_usd": liq, "age_hours": age_h,
                          "symbol": (p.get("baseToken") or {}).get("symbol"), "url": p.get("url")}
     return out

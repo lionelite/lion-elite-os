@@ -60,3 +60,12 @@ test('qualification reads the switch from env and the signals from enrichment', 
   assert.equal(on.checks.eligibility.passed, true);
   assert.match(on.checks.eligibility.evidence, /own website lists/);
 });
+
+test('send priority puts weight-loss and hormone clinics ahead of aesthetics-only ones', () => {
+  const { sendPriority } = require('../lib/contacts/clinic-targeting');
+  const weight = { enrichment: { siteSignals: ['weight loss', 'hormone'] } };
+  const aesthetic = { enrichment: { siteSignals: ['aesthetics'] } };
+  const none = {};
+  const order = [none, aesthetic, weight].sort((a, b) => sendPriority(b) - sendPriority(a));
+  assert.deepEqual(order, [weight, aesthetic, none]);
+});

@@ -42,7 +42,7 @@ class FakeChain:
     """Routes Solana RPC POSTs and DexScreener GETs."""
 
     def __init__(self, price=0.2, liq=50_000):
-        self.sigs, self.txs, self.price, self.liq = [], {}, price, liq
+        self.sigs, self.txs, self.price, self.liq, self.age_ms = [], {}, price, liq, None
 
     def add(self, sig, t):
         self.sigs.insert(0, {"signature": sig, "err": None})
@@ -52,7 +52,8 @@ class FakeChain:
         url = req.full_url
         if "dexscreener" in url:
             pairs = [{"baseToken": {"address": sources.WSOL, "symbol": "SOL"}, "priceUsd": "200", "liquidity": {"usd": 9e9}},
-                     {"baseToken": {"address": MINT, "symbol": "MEME"}, "priceUsd": str(self.price), "liquidity": {"usd": self.liq}}]
+                     {"baseToken": {"address": MINT, "symbol": "MEME"}, "priceUsd": str(self.price), "liquidity": {"usd": self.liq},
+                      **({"pairCreatedAt": __import__("time").time() * 1000 - self.age_ms} if self.age_ms else {})}]
             return FakeResponse(json.dumps(pairs).encode())
         body = json.loads(req.data)
         if body["method"] == "getSignaturesForAddress":
@@ -94,7 +95,8 @@ class CopyTrade(unittest.TestCase):
         self.assertEqual(fill["action"], "paper_buy")
         self.assertEqual(fill["usd"], 25.0)  # 10% of $250
         self.assertFalse(t.result["live_trading"])
-        # Trader sells everything at 2x
+        # Trader sells everything at 2x, and the market is there too
+        self.chain.price = 0.4
         self.chain.add("s1", tx(2 * 10**9, 1000, None))
         t = run(self.c, "copytrade.watch", p)
         sell = t.result["paper_fills"][0]
@@ -114,6 +116,30 @@ class CopyTrade(unittest.TestCase):
         self.chain.add("thin", tx(-10**9, None, 1000))
         t = run(self.c, "copytrade.watch", p)
         self.assertEqual(t.result["paper_fills"][0]["action"], "skip")
+
+    def test_entry_fills_at_market_when_we_are_late(self):
+        p = {"wallets": [W]}
+        self.chain.add("old", tx(-10**9, None, 1))
+        run(self.c, "copytrade.watch", p)
+        self.chain.price = 0.3  # trader paid $0.20; by our poll it is $0.30
+        self.chain.add("b1", tx(-10**9, None, 1000))
+        fill = run(self.c, "copytrade.watch", p).result["paper_fills"][0]
+        self.assertAlmostEqual(fill["entry_usd"], 0.3 * 1.03, places=6)
+
+    def test_fresh_tokens_and_consensus_gates(self):
+        p = {"wallets": [W], "min_token_age_hours": 24}
+        self.chain.add("old", tx(-10**9, None, 1))
+        run(self.c, "copytrade.watch", p)
+        self.chain.age_ms = 2 * 3_600_000  # 2 hours old
+        self.chain.add("b1", tx(-10**9, None, 1000))
+        fill = run(self.c, "copytrade.watch", p).result["paper_fills"][0]
+        self.assertEqual(fill["action"], "skip")
+        self.assertIn("old", fill["reason"])
+        self.chain.age_ms = None
+        self.chain.add("b2", tx(-10**9, 1000, 2000))
+        fill = run(self.c, "copytrade.watch", {**p, "min_confirming_wallets": 2}).result["paper_fills"][0]
+        self.assertEqual(fill["action"], "skip")
+        self.assertIn("tracked wallets", fill["reason"])
 
     def test_stop_loss(self):
         p = {"wallets": [W]}

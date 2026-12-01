@@ -23,14 +23,23 @@ test('window: 09:00-15:00 New York by default, correct in EST and EDT, fails clo
   assert.equal(at('2026-07-15T13:00:00Z').open, true, '9:00 AM EDT');
   assert.equal(at('2026-07-15T19:00:00Z').open, false, '3:00 PM EDT');
   // DST transition days
-  assert.equal(at('2026-03-08T14:30:00Z').open, true, 'spring-forward day, 10:30 EDT');
+  assert.equal(windowState(new Date('2026-03-08T14:30:00Z'), { OUTREACH_SEND_WEEKENDS: 'true' }).open, true, 'spring-forward day (a Sunday), 10:30 EDT');
   assert.equal(at('2026-11-01T13:30:00Z').open, false, 'fall-back day, 8:30 EST');
   assert.equal(at('2026-11-23T14:00:00Z').msLeft, 6 * 3600_000);
   // Configurable; malformed or inverted fails closed.
   assert.equal(windowState(new Date('2026-11-23T04:00:00Z'), { OUTREACH_SEND_WINDOW: '09:00-23:00' }).open, false, '11 PM EST: window closed');
-  assert.equal(windowState(new Date('2026-11-23T02:30:00Z'), { OUTREACH_SEND_WINDOW: '09:00-23:00' }).open, true, '9:30 PM EST');
+  assert.equal(windowState(new Date('2026-11-23T02:30:00Z'), { OUTREACH_SEND_WINDOW: '09:00-23:00', OUTREACH_SEND_WEEKENDS: 'true' }).open, true, '9:30 PM EST (Sunday)');
   assert.equal(windowState(new Date('2026-11-23T15:00:00Z'), { OUTREACH_SEND_WINDOW: 'all day' }).open, false);
   assert.equal(sendWindow({ OUTREACH_SEND_WINDOW: '15:00-09:00' }).valid, false);
+});
+
+test('weekends are closed unless OUTREACH_SEND_WEEKENDS=true', () => {
+  const saturday10am = new Date('2026-11-28T15:00:00Z');
+  const closed = windowState(saturday10am, {});
+  assert.equal(closed.open, false);
+  assert.match(closed.reason, /weekend/);
+  assert.equal(windowState(saturday10am, { OUTREACH_SEND_WEEKENDS: 'true' }).open, true);
+  assert.equal(windowState(new Date('2026-11-30T15:00:00Z'), {}).open, true, 'Monday 10 AM');
 });
 
 test('pacing spreads what is left over what is left of the window, never below the 30-90 s jitter', () => {

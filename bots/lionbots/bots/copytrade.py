@@ -40,6 +40,12 @@ DEFAULTS = {
     "fee_usd": 0.05,              # flat network + priority fee per paper trade
     "stop_loss_pct": 50.0,        # meme coins: wide stop, checked at each poll
     "min_liquidity_usd": 10_000,  # skip copies into pools you could not exit
+    # CoinGecko (18.67M Pump.fun tokens, Jan 2024-Jun 2026): 68.67% stopped
+    # trading on launch day. Copying launch-day buys is mostly buying the dump.
+    "min_token_age_hours": 24.0,
+    # Only copy once this many tracked wallets hold the token. 1 = copy any
+    # single wallet. Raising it trades frequency for conviction.
+    "min_confirming_wallets": 1,
     "signatures_per_poll": 25,
 }
 
@@ -132,6 +138,10 @@ def paper_buy(ledger, cfg, ev, wallet, sol_usd, prices) -> dict:
         reason = f"max {cfg['max_positions']} open positions"
     elif info.get("liquidity_usd") is not None and info["liquidity_usd"] < cfg["min_liquidity_usd"]:
         reason = f"liquidity ${info['liquidity_usd']:,.0f} under ${cfg['min_liquidity_usd']:,.0f}"
+    elif info.get("age_hours") is not None and info["age_hours"] < cfg["min_token_age_hours"]:
+        reason = f"token {info['age_hours']}h old, under {cfg['min_token_age_hours']:g}h"
+    elif ev.get("confirmations", 1) < cfg["min_confirming_wallets"]:
+        reason = f"{ev.get('confirmations', 1)} of {cfg['min_confirming_wallets']} tracked wallets in"
     alloc = min(equity(ledger, prices) * cfg["alloc_pct"] / 100, ledger["cash_usd"] - cfg["fee_usd"])
     if not reason and alloc < 1:
         reason = "no paper cash left"
@@ -139,7 +149,13 @@ def paper_buy(ledger, cfg, ev, wallet, sol_usd, prices) -> dict:
         rec = {"at": now_iso(), "wallet": wallet, "mint": mint, "symbol": info.get("symbol"), "reason": reason}
         _keep(ledger["skipped"], rec)
         return {"action": "skip", **rec}
-    entry_usd = ev["price_sol"] * sol_usd * (1 + cfg["slippage_pct"] / 100)
+    # We are always later than the trader. Fill at the worse of their price and
+    # the market price when our poll saw the trade, plus slippage: delayed
+    # copies of fresh memecoins lose heavily on entry (a 93-token test entering
+    # two minutes late lost 41% per token), so the trader's own fill flatters us.
+    trader_usd = ev["price_sol"] * sol_usd
+    seen_usd = info.get("price_usd")
+    entry_usd = max(trader_usd, seen_usd or 0) * (1 + cfg["slippage_pct"] / 100)
     tokens = alloc / entry_usd
     ledger["cash_usd"] -= alloc + cfg["fee_usd"]
     ledger["positions"][mint] = {"tokens": tokens, "cost_usd": alloc + cfg["fee_usd"], "entry_usd": entry_usd,
@@ -166,11 +182,15 @@ def _close(ledger, cfg, mint, fraction, exit_usd, why) -> dict:
     return {"action": "paper_sell", **rec}
 
 
-def paper_sell(ledger, cfg, ev, wallet, sol_usd) -> dict | None:
+def paper_sell(ledger, cfg, ev, wallet, sol_usd, prices=None) -> dict | None:
     p = ledger["positions"].get(ev["mint"])
     if not p or p["wallet"] != wallet:
         return None
-    exit_usd = ev["price_sol"] * sol_usd * (1 - cfg["slippage_pct"] / 100)
+    # Their sell moves the price before ours lands: exit at the worse of their
+    # fill and the market when we saw it.
+    trader_usd = ev["price_sol"] * sol_usd
+    seen_usd = (prices or {}).get(ev["mint"], {}).get("price_usd")
+    exit_usd = min(trader_usd, seen_usd if seen_usd else trader_usd) * (1 - cfg["slippage_pct"] / 100)
     return _close(ledger, cfg, ev["mint"], ev["sold_fraction"] or 1.0, exit_usd, "trader sold")
 
 
@@ -326,13 +346,25 @@ class CopyTradeBot(Bot):
                 st.setdefault("pending", []).append(ev)
         # Price everything we touch in one call, then fill.
         pending = [(w, ev) for w, st in ledger["wallets"].items() for ev in st.pop("pending", [])]
+        # Consensus: how many tracked wallets have bought each mint recently.
+        buyers = ledger.setdefault("recent_buyers", {})
+        for w, ev in pending:
+            if ev["side"] == "buy":
+                buyers.setdefault(ev["mint"], {})[w] = ev.get("block_time") or 0
+        horizon = (datetime.now(timezone.utc).timestamp()) - 6 * 3600
+        for mint in list(buyers):
+            buyers[mint] = {w: t for w, t in buyers[mint].items() if (t or 0) >= horizon or t == 0}
+            if not buyers[mint]:
+                del buyers[mint]
+        for w, ev in pending:
+            ev["confirmations"] = len(buyers.get(ev["mint"], {})) or 1
         mints = list(ledger["positions"]) + [ev["mint"] for _, ev in pending]
         prices = sources.dex_token_prices(mints, opener=self.context.get("opener")) if mints else {}
         for w, ev in pending:
             sym = (prices.get(ev["mint"]) or {}).get("symbol")
             ev["_alert"]["symbol"] = sym
             ev.pop("_alert")
-            fill = paper_buy(ledger, cfg, ev, w, sol_usd, prices) if ev["side"] == "buy" else paper_sell(ledger, cfg, ev, w, sol_usd)
+            fill = paper_buy(ledger, cfg, ev, w, sol_usd, prices) if ev["side"] == "buy" else paper_sell(ledger, cfg, ev, w, sol_usd, prices)
             if fill:
                 fills.append(fill)
         fills += check_stops(ledger, cfg, prices)
@@ -413,8 +445,19 @@ def vet_wallet(rpc, wallet: str, limit: int = 150, poll_seconds: float = 30.0) -
         reasons.append(f"{swaps_per_day} swaps/day: bot-speed, copies land late")
     if median_hold_s is not None and median_hold_s < 300:
         reasons.append(f"median hold {median_hold_s}s: exits before a 30 s copier can enter")
-    if len(trips) >= 5 and sum(p > 0 for p in pnl) / len(pnl) < 0.4:
-        reasons.append("under 40% of round trips profitable in this sample")
+    # Published copy-trade wallet thresholds converge on: win rate >= 55-60%
+    # over a real sample, profit factor >= 1.5, buys minutes (not seconds)
+    # after launch. This sample is recent history only, so it rejects but
+    # cannot certify: a pass still means "watch it in paper first".
+    wins = [p for p in pnl if p > 0]
+    losses = [-p for p in pnl if p < 0]
+    profit_factor = round(sum(wins) / sum(losses), 2) if losses else (None if not wins else float("inf"))
+    if len(trips) >= 5 and len(wins) / len(pnl) < 0.55:
+        reasons.append(f"{round(len(wins) / len(pnl) * 100)}% of round trips profitable (want 55%+)")
+    if profit_factor is not None and profit_factor != float("inf") and profit_factor < 1.5 and len(trips) >= 5:
+        reasons.append(f"profit factor {profit_factor} (want 1.5+)")
+    if len(trips) < 5 and len(events) >= 5:
+        reasons.append("under 5 completed round trips in the sample")
     if len(events) < 5:
         reasons.append("too few swaps in the sample to judge")
     return {
@@ -429,6 +472,7 @@ def vet_wallet(rpc, wallet: str, limit: int = 150, poll_seconds: float = 30.0) -
         "round_trips_too_fast_to_copy": too_fast,
         "round_trip_win_rate_pct": round(sum(p > 0 for p in pnl) / len(pnl) * 100, 1) if pnl else None,
         "round_trip_pnl_sol": round(sum(pnl), 3),
+        "profit_factor": None if profit_factor in (None, float("inf")) else profit_factor,
         "median_buy_sol": round(sorted(buys)[len(buys) // 2], 3) if buys else None,
         "note": "Recent sample only; tokens still held are not counted as wins or losses.",
     }
