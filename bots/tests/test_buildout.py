@@ -125,6 +125,27 @@ class CopyTrade(unittest.TestCase):
         t = run(self.c, "copytrade.watch", p)
         self.assertEqual(t.result["paper_fills"][0]["why"], "stop loss")
 
+    def test_vet_flags_scalpers(self):
+        def tx_at(t, lamports, pre, post, sig):
+            x = tx(lamports, pre, post, sig)
+            x["blockTime"] = t
+            return x
+        txs = {}
+        sigs = []
+        t = 1764000000
+        for i in range(6):  # buy then sell 20 s later, six tokens
+            mint_tx_b = tx_at(t + i * 100, -10**9, None, 1000, f"b{i}")
+            mint_tx_s = tx_at(t + i * 100 + 20, 2 * 10**9, 1000, None, f"s{i}")
+            txs[f"b{i}"], txs[f"s{i}"] = mint_tx_b, mint_tx_s
+            sigs = [{"signature": f"s{i}", "err": None}, {"signature": f"b{i}", "err": None}] + sigs
+
+        def rpc(method, params):
+            return sigs if method == "getSignaturesForAddress" else txs[params[0]]
+        r = copytrade.vet_wallet(rpc, W)
+        self.assertFalse(r["copyable"])
+        self.assertEqual(r["median_hold_seconds"], 20)
+        self.assertTrue(any("median hold" in w for w in r["why_not"]))
+
     def test_no_trading_skills_exist(self):
         skills = set(copytrade.CopyTradeBot.skills())
         self.assertEqual(skills, {"copytrade.watch", "copytrade.report", "copytrade.vet"})

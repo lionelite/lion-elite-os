@@ -16,8 +16,12 @@ on:
       job:
         description: 'Which bot to run'
         type: choice
-        options: [copytrade, clinic-health]
+        options: [copytrade, clinic-health, vet-wallets]
         default: copytrade
+      wallets:
+        description: 'vet-wallets only: comma-separated Solana addresses to vet (public data, read-only)'
+        type: string
+        default: ''
   schedule:
     - cron: '41 13-20 * * 1-5'   # clinic health, ~9 AM-4 PM New York
     - cron: '7 */6 * * *'        # copytrade restart backstop
@@ -58,6 +62,49 @@ jobs:
           PY
           cat "$GITHUB_STEP_SUMMARY"
           python -c "import json,sys; r=json.load(open('/tmp/health.json')).get('result') or {}; sys.exit(1 if r.get('verdict')=='act' else 0)"
+
+  vet-wallets:
+    if: inputs.job == 'vet-wallets'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      WALLETS: ${{ inputs.wallets }}
+      SOLANA_RPC_URL: ${{ secrets.SOLANA_RPC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Vet wallets against this copier (read-only)
+        run: |
+          cd bots
+          python - <<'PY'
+          import json, os, sys, time
+          sys.path.insert(0, '.')
+          from lionbots import sources
+          from lionbots.bots.copytrade import vet_wallet
+          def rpc(method, params, tries=4):
+              for i in range(tries):
+                  try:
+                      return sources.solana_rpc(method, params)
+                  except Exception as exc:  # public RPC rate limits; back off
+                      if i == tries - 1:
+                          raise
+                      time.sleep(2 * (i + 1))
+          rows = []
+          for w in [x.strip() for x in os.environ['WALLETS'].split(',') if x.strip()]:
+              try:
+                  r = vet_wallet(rpc, w)
+              except Exception as exc:
+                  r = {'wallet': w, 'error': f'{type(exc).__name__}: {exc}'[:200]}
+              rows.append(r)
+              print(json.dumps(r), flush=True)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('| wallet | copyable | swaps/day | median hold s | round trips | win % | P&L SOL | why not |\n|---|---|---|---|---|---|---|---|\n')
+              for r in rows:
+                  f.write(f"| {r['wallet']} | {r.get('copyable', 'error')} | {r.get('swaps_per_day')} | {r.get('median_hold_seconds')} | "
+                          f"{r.get('round_trips')} | {r.get('round_trip_win_rate_pct')} | {r.get('round_trip_pnl_sol')} | "
+                          f"{'; '.join(r.get('why_not') or []) or r.get('error', '')} |\n")
+          PY
 
   copytrade:
     if: github.event_name == 'schedule' && github.event.schedule == '7 */6 * * *' || inputs.job == 'copytrade'
