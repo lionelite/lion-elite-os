@@ -362,36 +362,73 @@ class CopyTradeBot(Bot):
 
     @skill("copytrade.vet")
     def vet(self, task):
-        """payload: wallet, limit (default 100). Recent SOL-quoted swaps and round-trip P&L, to help pick traders."""
+        """payload: wallet, limit (default 150). Speed, hold time, round-trip P&L: can a 30 s copier follow it?"""
         wallet = (task.payload.get("wallet") or "").strip()
         if not wallet:
             return failed("payload.wallet is required")
-        limit = min(int(task.payload.get("limit", 100)), 300)
-        sigs = self._rpc("getSignaturesForAddress", [wallet, {"limit": limit}]) or []
-        by_mint: dict[str, dict] = {}
-        swaps = 0
-        for s in reversed(sigs):
-            if s.get("err") is not None:
-                continue
-            ev = parse_swap(self._rpc("getTransaction", [s["signature"], {"encoding": "jsonParsed",
-                                                                         "maxSupportedTransactionVersion": 0}]), wallet)
-            if not ev:
-                continue
-            swaps += 1
-            m = by_mint.setdefault(ev["mint"], {"buys": 0, "sells": 0, "sol_in": 0.0, "sol_out": 0.0})
-            m["buys" if ev["side"] == "buy" else "sells"] += 1
-            m["sol_in" if ev["side"] == "buy" else "sol_out"] += ev["sol_amount"]
-        round_trips = {k: v for k, v in by_mint.items() if v["buys"] and v["sells"]}
-        pnl = [v["sol_out"] - v["sol_in"] for v in round_trips.values()]
-        buys = [v["sol_in"] / v["buys"] for v in by_mint.values() if v["buys"]]
-        return done({
-            "wallet": wallet,
-            "transactions_checked": len(sigs),
-            "swaps": swaps,
-            "tokens_traded": len(by_mint),
-            "round_trips": len(round_trips),
-            "round_trip_win_rate_pct": round(sum(p > 0 for p in pnl) / len(pnl) * 100, 1) if pnl else None,
-            "round_trip_pnl_sol": round(sum(pnl), 3),
-            "avg_buy_sol": round(sum(buys) / len(buys), 3) if buys else None,
-            "note": "Small sample from recent history only; tokens still held are not counted as wins or losses.",
-        })
+        return done(vet_wallet(self._rpc, wallet, min(int(task.payload.get("limit", 150)), 300),
+                               poll_seconds=float(task.payload.get("poll_seconds", 30))))
+
+
+def vet_wallet(rpc, wallet: str, limit: int = 150, poll_seconds: float = 30.0) -> dict:
+    """Judge a wallet for *this* copier, not in the abstract.
+
+    A wallet can be very profitable and still uncopyable: scalpers who flip a
+    token in under a minute have already exited by the time a 30-second poll
+    sees the buy, and thousands of trades a week means every copy lands late.
+    So speed and hold time are measured alongside profit, and the verdict says
+    which one disqualifies.
+    """
+    sigs = rpc("getSignaturesForAddress", [wallet, {"limit": limit}]) or []
+    events = []
+    for s in reversed(sigs):
+        if s.get("err") is not None:
+            continue
+        tx = rpc("getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}])
+        ev = parse_swap(tx, wallet)
+        if ev and ev.get("block_time"):
+            events.append(ev)
+    by_mint: dict[str, dict] = {}
+    for ev in events:
+        m = by_mint.setdefault(ev["mint"], {"buys": 0, "sells": 0, "sol_in": 0.0, "sol_out": 0.0, "first_buy": None, "first_sell": None})
+        if ev["side"] == "buy":
+            m["buys"] += 1
+            m["sol_in"] += ev["sol_amount"]
+            m["first_buy"] = m["first_buy"] or ev["block_time"]
+        else:
+            m["sells"] += 1
+            m["sol_out"] += ev["sol_amount"]
+            if m["first_buy"] and not m["first_sell"]:
+                m["first_sell"] = ev["block_time"]
+    trips = {k: v for k, v in by_mint.items() if v["buys"] and v["sells"] and v["first_buy"] and v["first_sell"]}
+    holds = sorted(v["first_sell"] - v["first_buy"] for v in trips.values())
+    pnl = [v["sol_out"] - v["sol_in"] for v in trips.values()]
+    buys = [e["sol_amount"] for e in events if e["side"] == "buy"]
+    span_h = (events[-1]["block_time"] - events[0]["block_time"]) / 3600 if len(events) > 1 else None
+    swaps_per_day = round(len(events) / span_h * 24, 1) if span_h else None
+    median_hold_s = holds[len(holds) // 2] if holds else None
+    too_fast = sum(h < poll_seconds * 2 for h in holds)
+    reasons = []
+    if swaps_per_day is not None and swaps_per_day > 150:
+        reasons.append(f"{swaps_per_day} swaps/day: bot-speed, copies land late")
+    if median_hold_s is not None and median_hold_s < 300:
+        reasons.append(f"median hold {median_hold_s}s: exits before a 30 s copier can enter")
+    if len(trips) >= 5 and sum(p > 0 for p in pnl) / len(pnl) < 0.4:
+        reasons.append("under 40% of round trips profitable in this sample")
+    if len(events) < 5:
+        reasons.append("too few swaps in the sample to judge")
+    return {
+        "wallet": wallet,
+        "copyable": not reasons,
+        "why_not": reasons,
+        "swaps_in_sample": len(events),
+        "sample_hours": round(span_h, 1) if span_h else None,
+        "swaps_per_day": swaps_per_day,
+        "median_hold_seconds": median_hold_s,
+        "round_trips": len(trips),
+        "round_trips_too_fast_to_copy": too_fast,
+        "round_trip_win_rate_pct": round(sum(p > 0 for p in pnl) / len(pnl) * 100, 1) if pnl else None,
+        "round_trip_pnl_sol": round(sum(pnl), 3),
+        "median_buy_sol": round(sorted(buys)[len(buys) // 2], 3) if buys else None,
+        "note": "Recent sample only; tokens still held are not counted as wins or losses.",
+    }
