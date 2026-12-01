@@ -222,3 +222,25 @@ now marks Helius **exhausted**. The fallback lasts 60 minutes instead of 15, dis
 explicitly instead of failing, the event is logged at error level, and Telegram gets one alert a day.
 A plain 429 burst still gets the 15-minute fallback. Helius is retried each hour, so it recovers by itself
 when credits reset or the plan is upgraded.
+
+## Strategy B: top daily (owner decision 2026-12-01)
+
+The owner's direction: copy the traders making the most money each day, as fast as possible. It runs as
+a second strategy beside "research" (discovery plus 90-day research), on its **own $250 paper account**,
+so the two can be compared on our own fills before real money follows either.
+
+- **Picks:** once per UTC day (`rotateTopDaily()`), the Kolscan daily leaderboard (server-rendered,
+  `parseKolscan()`), filtered by `pickTopDaily()`: profit > 0, ≥ 55% wins, 3–150 trades that day, top
+  10 by profit (config `top_daily`). Kolscan publishes SOL profit and win/loss counts, **not** % ROI, so
+  "highest yield" is approximated by profit among consistent winners. Today's picks are activated with a
+  fresh cursor (never replaying days they were not watched). Yesterday's picks that dropped off are
+  paused unless the owner approved them for live. A Telegram message lists each day's picks.
+- **Entry rules:** only the rug check applies (config `entry_top_daily`). These traders' edge is early
+  entries into new coins, which the research strategy's market-cap, volume and socials rules would block.
+- **Same copy rules otherwise:** 0.25 SOL, 2 s confirm-hold, stop-loss −25% / take-profit +50%, max open,
+  and a late-detection limit (paper now refuses buys detected > `max_buy_delay_seconds` late, like live).
+- **History:** the hand-picked Kolscan wallets of 2026-11-20/22 are attributed to this strategy. Copied
+  30–60 s late, they lost on 39 of 43 trades (−$154). The question this re-test answers is whether ~2 s
+  copying changes that.
+- **Promotion to real money is unchanged:** 20+ paper trades, net positive, average ≥ +2% per trade (a
+  floor, not a target), then the owner's tap in Telegram. The daily summary shows results per strategy.

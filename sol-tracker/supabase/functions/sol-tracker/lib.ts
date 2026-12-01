@@ -312,8 +312,8 @@ export function entryCheck(mk: any, r: EntryRules = ENTRY_DEFAULTS, nowMs = Date
   if (!mk) return { pass: false, reasons: ["no market data"] };
   const reasons: string[] = [];
   const usd = (n: number) => "$" + (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : Math.round(n));
-  if (!(Number(mk.fdvUsd) >= r.min_mcap_usd)) reasons.push(`market cap ${mk.fdvUsd == null ? "unknown" : usd(Number(mk.fdvUsd))} < ${usd(r.min_mcap_usd)}`);
-  if (!(Number(mk.volume24hUsd) >= r.min_volume24h_usd)) reasons.push(`24h volume ${mk.volume24hUsd == null ? "unknown" : usd(Number(mk.volume24hUsd))} < ${usd(r.min_volume24h_usd)}`);
+  if (r.min_mcap_usd > 0 && !(Number(mk.fdvUsd) >= r.min_mcap_usd)) reasons.push(`market cap ${mk.fdvUsd == null ? "unknown" : usd(Number(mk.fdvUsd))} < ${usd(r.min_mcap_usd)}`);
+  if (r.min_volume24h_usd > 0 && !(Number(mk.volume24hUsd) >= r.min_volume24h_usd)) reasons.push(`24h volume ${mk.volume24hUsd == null ? "unknown" : usd(Number(mk.volume24hUsd))} < ${usd(r.min_volume24h_usd)}`);
   if (r.require_website_or_twitter && !mk.hasWebsite && !mk.hasTwitter) reasons.push("no website or Twitter listed");
   if (r.min_pair_age_hours > 0) {
     const created = mk.pairCreatedAt ? Date.parse(mk.pairCreatedAt) : NaN;
@@ -453,4 +453,42 @@ export function traderScore(closed: { realized: number; cost: number; closedAt: 
     recent_net: r2(recentNet), eligible: reasons.length === 0, reasons,
     demote: recent.length >= r.recent_n && recentNet < 0,
   };
+}
+
+// ---------- strategy B: "top daily" (owner decision 2026-12-01) ----------
+// Copy the day's most profitable traders on the Kolscan daily leaderboard, as fast as we can, with only
+// the rug check in the way (their edge is early entries into new coins, which the research strategy's
+// market-cap/volume/socials rules would block). Runs on its own paper account beside "research", so
+// the owner can see which one makes money before any real money follows it.
+export const TOP_DAILY_ENTRY: EntryRules = {
+  enabled: true, min_mcap_usd: 0, min_volume24h_usd: 0, require_website_or_twitter: false, min_pair_age_hours: 0,
+  min_holders: 0, reject_rug_danger: true,
+};
+export type KolRow = { rank: number; address: string; name: string; wins: number; losses: number; profitSol: number };
+// Parses kolscan.io/leaderboard (server-rendered; timeframe=1 is the daily board).
+export function parseKolscan(html: string): KolRow[] {
+  const out: KolRow[] = [];
+  const parts = html.split('href="/account/').slice(1);
+  for (const p of parts) {
+    const address = /^([1-9A-HJ-NP-Za-km-z]{32,44})/.exec(p)?.[1];
+    if (!address || out.some((x) => x.address === address)) continue;
+    if ((/\?timeframe=(\d+)/.exec(p)?.[1] ?? "1") !== "1") continue;
+    const name = /<h1 style="font-size:20px[^>]*>([^<]*)<\/h1>/.exec(p)?.[1] ?? address.slice(0, 6);
+    const wins = Number(/margin-right:2px">(\d+)<\/p>/.exec(p)?.[1] ?? NaN);
+    const losses = Number(/margin-left:2px">(\d+)<\/p>/.exec(p)?.[1] ?? NaN);
+    const profitSol = Number((/<h1>([+-]?[\d.,]+)<!-- --> <!-- -->Sol/.exec(p)?.[1] ?? "").replace(/,/g, ""));
+    out.push({ rank: out.length + 1, address, name, wins, losses, profitSol });
+  }
+  return out;
+}
+export type TopDailyRules = { enabled: boolean; count: number; min_win_rate: number; min_trades: number; max_trades: number };
+export const TOP_DAILY_DEFAULTS: TopDailyRules = { enabled: true, count: 10, min_win_rate: 0.55, min_trades: 3, max_trades: 150 };
+// Highest profit first, among traders who win most of their trades and trade at a copyable pace
+// (fewer than min_trades is luck; more than max_trades a day is a bot we cannot keep up with).
+export function pickTopDaily(rows: KolRow[], r: TopDailyRules = TOP_DAILY_DEFAULTS): (KolRow & { winRate: number })[] {
+  return rows
+    .map((x) => ({ ...x, winRate: x.wins + x.losses > 0 ? x.wins / (x.wins + x.losses) : 0 }))
+    .filter((x) => Number.isFinite(x.profitSol) && x.profitSol > 0 && x.wins + x.losses >= r.min_trades && x.wins + x.losses <= r.max_trades && x.winRate >= r.min_win_rate)
+    .sort((a, b) => b.profitSol - a.profitSol)
+    .slice(0, r.count);
 }

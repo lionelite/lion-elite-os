@@ -336,3 +336,31 @@ describe("research tiers", () => {
     expect(rankWatch(rows).map((r) => r.wallet)).toEqual(["verified", "watchBig", "watchSmall"]);
   });
 });
+
+import { parseKolscan, pickTopDaily, TOP_DAILY_ENTRY } from "../supabase/functions/sol-tracker/lib.ts";
+describe("strategy B: top daily", () => {
+  const row = (addr: string, name: string, w: number, l: number, sol: string) =>
+    `<a style="display:flex" href="/account/${addr}?timeframe=1"><div></div><h1 style="font-size:20px;line-height:1;font-weight:550">${name}</h1></a>` +
+    `<div><p style="color:var(--buy-color);margin-right:2px">${w}</p>/<p style="color:var(--sell-color);margin-left:2px">${l}</p></div><div><h1>${sol}<!-- --> <!-- -->Sol</h1></div>`;
+  const A = "6S8GezkxYUfZy9JPtYnanbcZTMB87Wjt1qx3c6ELajKC", B = "8deJ9xeUvXSJwicYptA9mHsU2rN2pDx37KWzkDkEXhU6",
+    C = "EqiFgyNw6kgrmYstWyrP8VjKhka7XEmKTZzHSmwpr1Zb", D = "6HJetMbdHBuk3mLUainxAPpBpWzDgYbHGTS2TqDAUSX2";
+  const html = row(A, "Nyhrox", 9, 2, "+148.28") + row(B, "Cooker", 41, 11, "+127.80") + row(D, "LJC", 0, 0, "+109.85") + row(C, "ban", 65, 69, "+1,057.20");
+  test("parses the server-rendered daily leaderboard", () => {
+    const rows = parseKolscan(html);
+    expect(rows.map((r) => r.name)).toEqual(["Nyhrox", "Cooker", "LJC", "ban"]);
+    expect(rows[3]).toMatchObject({ rank: 4, wins: 65, losses: 69, profitSol: 1057.2 });
+  });
+  test("picks by profit among winners at a copyable pace", () => {
+    const picks = pickTopDaily(parseKolscan(html));
+    // ban: 49% win rate; LJC: no recorded trades. Both out.
+    expect(picks.map((p) => p.name)).toEqual(["Nyhrox", "Cooker"]);
+    expect(pickTopDaily(parseKolscan(html), { enabled: true, count: 1, min_win_rate: 0.55, min_trades: 3, max_trades: 150 }).length).toBe(1);
+  });
+  test("its entry filter only blocks rugs", () => {
+    const micro = { fdvUsd: 9_876, volume24hUsd: 26_000, hasWebsite: false, hasTwitter: false, pairCreatedAt: new Date().toISOString(),
+      rug: { totalHolders: 40, rugged: false, risks: [{ name: "Low Liquidity", level: "warn" }] } };
+    expect(entryCheck(micro, TOP_DAILY_ENTRY).pass).toBe(true);
+    expect(entryCheck({ ...micro, rug: { ...micro.rug, risks: [{ name: "Freeze Authority still enabled", level: "danger" }] } }, TOP_DAILY_ENTRY).pass).toBe(false);
+    expect(entryCheck({ ...micro, rug: null }, TOP_DAILY_ENTRY).pass).toBe(false);
+  });
+});

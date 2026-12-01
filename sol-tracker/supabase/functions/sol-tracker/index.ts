@@ -5,8 +5,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { Keypair, VersionedTransaction } from "npm:@solana/web3.js@1.98.0";
 import bs58 from "npm:bs58@6.0.0";
-import { parseSwap, researchMetrics, assess, rankWatch, poolSwapSide, discoveryVerdict, historyTooShort, liveBuyDecision, liveSellAmount, LIVE_DEFAULTS, entryCheck, earlyBuyShare, ENTRY_DEFAULTS, copyRules, riskExit, traderScore, SCORE_RULES, needsRug, WSOL, USDC, USDT } from "./lib.ts";
-import type { PoolAgg, LiveCfg, EntryRules, RugInfo } from "./lib.ts";
+import { parseSwap, researchMetrics, assess, rankWatch, poolSwapSide, discoveryVerdict, historyTooShort, liveBuyDecision, liveSellAmount, LIVE_DEFAULTS, entryCheck, parseKolscan, pickTopDaily, TOP_DAILY_ENTRY, TOP_DAILY_DEFAULTS, earlyBuyShare, ENTRY_DEFAULTS, copyRules, riskExit, traderScore, SCORE_RULES, needsRug, WSOL, USDC, USDT } from "./lib.ts";
+import type { PoolAgg, LiveCfg, EntryRules, RugInfo, TopDailyRules } from "./lib.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 let SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -237,16 +237,23 @@ function alertText(t: any, label: string, test = false) {
 }
 
 // ---------- paper trading ----------
-async function paperState(cfg: any) {
-  const { data: ledger } = await db.from("sol_paper_ledger").select("type,usd").in("type", ["buy", "sell", "reset"]).order("at").order("id");
+// With a strategy, each strategy has its own paper account (same starting cash, its own open
+// positions), so one strategy can never starve or flatter the other. Without one: everything.
+async function paperState(cfg: any, strategy?: string) {
+  const [{ data: ledger }, { data: open }, strat] = await Promise.all([
+    db.from("sol_paper_ledger").select("type,usd,wallet").in("type", ["buy", "sell", "reset"]).order("at").order("id"),
+    db.from("sol_paper_positions").select("*").eq("status", "open"),
+    strategy ? walletStrategies() : Promise.resolve(null),
+  ]);
+  const mine = (w: string | null) => !strategy || (strat!.get(w ?? "") ?? "research") === strategy;
   let cash = cfg.paper.starting_usd;
   for (const l of ledger ?? []) {
     if (l.type === "reset") cash = cfg.paper.starting_usd;
-    if (l.type === "buy") cash -= Number(l.usd);
-    if (l.type === "sell") cash += Number(l.usd);
+    else if (!mine(l.wallet)) continue;
+    else if (l.type === "buy") cash -= Number(l.usd);
+    else if (l.type === "sell") cash += Number(l.usd);
   }
-  const { data: open } = await db.from("sol_paper_positions").select("*").eq("status", "open");
-  return { cash, open: open ?? [] };
+  return { cash, open: (open ?? []).filter((o: any) => mine(o.wallet)) };
 }
 // Fills are REAL Jupiter quotes taken at fill time: the exact amount a live swap of the same size would
 // return, with DEX fees and price impact included, plus the priority fee. A flat "price + 3%" badly
@@ -349,11 +356,13 @@ async function paperExecute(t: any, cfg: any, price: number | null) {
   if (t.kind === "buy") {
     // Speed: the entry filter, paper state, SOL price and the Jupiter quote are independent, so they
     // run at once instead of one after another. The rules applied to the results are unchanged.
+    const strategy = await strategyOf(t.wallet);
     const [ec, { cash, open }, sol, q] = await Promise.all([
-      entryCheckFull(t.market, t.mint, cfg), paperState(cfg), solUsd(),
+      entryCheckFull(t.market, t.mint, cfg, strategy), paperState(cfg, strategy), solUsd(),
       quoteBuyFast(t.mint, cr.buy_sol, lc.slippage_bps).catch(() => null),
     ]);
     base.delay_seconds = delayNow();
+    if ((delayNow() ?? 0) > lc.max_buy_delay_seconds) { await skip(`Detected ${Math.round(delayNow()!)}s after their buy (limit ${lc.max_buy_delay_seconds}s, same as live)`); return; }
     if (!ec.pass) { await skip(`Entry filter: ${ec.reasons.join("; ")}`); return; }
     if (open.find((o: any) => o.mint === t.mint)) { await skip("Already holding this token"); return; }
     if (open.length >= cr.max_open_positions) { await skip("Max open positions reached"); return; }
@@ -448,7 +457,21 @@ function liveKeypair(): Keypair | null {
   return LIVE_KP;
 }
 const liveCfg = (cfg: any): LiveCfg => ({ ...LIVE_DEFAULTS, ...(cfg.live ?? {}) });
-const entryRules = (cfg: any): EntryRules => ({ ...ENTRY_DEFAULTS, ...(cfg.entry ?? {}) });
+const entryRules = (cfg: any, strategy = "research"): EntryRules => strategy === "top_daily"
+  ? { ...TOP_DAILY_ENTRY, ...(cfg.entry_top_daily ?? {}) }
+  : { ...ENTRY_DEFAULTS, ...(cfg.entry ?? {}) };
+const topDailyRules = (cfg: any): TopDailyRules => ({ ...TOP_DAILY_DEFAULTS, ...(cfg.top_daily ?? {}) });
+// Which strategy each wallet belongs to ("research" = discovery + 90-day research; "top_daily" =
+// Kolscan's daily top traders). Cached briefly; a wallet not in the table counts as research.
+let stratCache: { at: number; map: Map<string, string> } | null = null;
+async function walletStrategies(): Promise<Map<string, string>> {
+  if (stratCache && Date.now() - stratCache.at < 60_000) return stratCache.map;
+  const { data } = await db.from("sol_wallets").select("address,strategy");
+  const map = new Map<string, string>((data ?? []).map((w: any) => [w.address, w.strategy ?? "research"]));
+  stratCache = { at: Date.now(), map };
+  return map;
+}
+const strategyOf = async (wallet: string) => (await walletStrategies()).get(wallet) ?? "research";
 const JUP = "https://lite-api.jup.ag/swap/v1";
 const b64ToBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const bytesToB64 = (u: Uint8Array) => { let s = ""; for (const b of u) s += String.fromCharCode(b); return btoa(s); };
@@ -503,8 +526,8 @@ async function rugFetch(mint: string): Promise<RugInfo | null> {
   return r;
 }
 // The full entry filter. Cheap market checks first; RugCheck only for coins that already pass them.
-async function entryCheckFull(market: any, mint: string, cfg: any) {
-  const rules = entryRules(cfg);
+async function entryCheckFull(market: any, mint: string, cfg: any, strategy = "research") {
+  const rules = entryRules(cfg, strategy);
   const pre = entryCheck(market, rules);
   if (!pre.pass || !needsRug(rules)) return pre;
   return entryCheck({ ...market, rug: await rugReport(mint) }, rules);
@@ -663,7 +686,7 @@ async function liveExecute(cfg: any) {
           db.from("sol_live_orders").select("*", { count: "exact", head: true }).eq("mint", o.mint).eq("side", "buy").in("status", ["sent"]),
           liveSpentSol(), walletSol(me),
         ]);
-        const ec = await entryCheckFull(t.market, o.mint, cfg);
+        const ec = await entryCheckFull(t.market, o.mint, cfg, await strategyOf(o.wallet));
         if (!ec.pass) { await skip(`Entry filter: ${ec.reasons.join("; ")}`); continue; }
         if (cr.confirm_hold_seconds > 0 && (await tokenBalanceRaw(o.wallet, o.mint)) === 0n) {
           await skip(`Fast flip: trader had already sold within ${cr.confirm_hold_seconds}s, not copied`); continue;
@@ -1005,14 +1028,21 @@ async function dailySummary(cfg: any, force = false) {
   if (!force && (nyNow.getHours() < 21 || ds.date === date)) return null;
   const since = await lastResetAt();
   const dayAgo = new Date(Date.now() - 24 * 3600e3).toISOString();
-  const [{ cash, open }, { data: closed }, { data: skips }, { data: wallets }, { data: research }] = await Promise.all([
+  const [{ cash, open }, { data: closed }, { data: skips }, { data: wallets }, { data: research }, strat] = await Promise.all([
     paperState(cfg),
-    db.from("sol_paper_positions").select("realized_usd,closed_at").eq("status", "closed").gte("opened_at", since),
+    db.from("sol_paper_positions").select("wallet,realized_usd,cost_usd,closed_at").eq("status", "closed").gte("opened_at", since),
     db.from("sol_paper_ledger").select("note").eq("type", "skip").gte("at", dayAgo),
     db.from("sol_wallets").select("label,stage,copy_live,score").eq("status", "active"),
     db.from("sol_research").select("status,metrics,completed_at").gte("completed_at", dayAgo),
+    walletStrategies(),
   ]);
   const realized = (closed ?? []).reduce((s: number, r: any) => s + Number(r.realized_usd), 0);
+  const byStrat = ["research", "top_daily"].map((k) => {
+    const xs = (closed ?? []).filter((c: any) => (strat.get(c.wallet) ?? "research") === k);
+    const net = xs.reduce((s: number, c: any) => s + Number(c.realized_usd), 0);
+    const avg = xs.length ? xs.reduce((s: number, c: any) => s + Number(c.realized_usd) / Number(c.cost_usd || 1), 0) / xs.length * 100 : 0;
+    return `${k === "top_daily" ? "Top daily" : "Research"}: ${xs.length} trades ${usd(net)} (avg ${avg.toFixed(1)}%, ${xs.filter((c: any) => Number(c.realized_usd) > 0).length} wins)`;
+  }).join(" · ");
   const today = (closed ?? []).filter((r: any) => r.closed_at >= dayAgo);
   const openCost = open.reduce((s: number, o: any) => s + Number(o.cost_usd) * (Number(o.qty_open) / Number(o.qty)), 0);
   const skipBy: Record<string, number> = {};
@@ -1024,6 +1054,7 @@ async function dailySummary(cfg: any, force = false) {
   const lines = [
     `📊 <b>Daily summary</b> (${date})`,
     `<b>Paper</b> since reset: realized ${usd(realized)} over ${closed?.length ?? 0} closed copies; cash ${usd(cash)} + ${usd(openCost)} in ${open.length} open.`,
+    `<b>By strategy</b>: ${byStrat}`,
     `Last 24h: ${today.length} closed, ${usd(today.reduce((s: number, r: any) => s + Number(r.realized_usd), 0))}.${topSkips ? ` Skipped: ${topSkips}.` : ""}`,
     `<b>Traders</b>: ${(wallets ?? []).map((w: any) => `${esc(w.label)} ${w.copy_live ? "LIVE" : w.stage ?? "watch"} ${w.score ? `${w.score.n} trades ${usd(w.score.net)}` : "unscored"}`).join(" · ") || "none active"}`,
     `<b>Research</b> last 24h: ${research?.length ?? 0} finished, ${passed} passed.`,
@@ -1034,7 +1065,47 @@ async function dailySummary(cfg: any, force = false) {
   if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, lines.join("\n").slice(0, 3900));
   return lines;
 }
+// Strategy B rotation: once per UTC day, today's Kolscan daily top traders become the top_daily watch
+// list (paper first, like every trader); yesterday's picks that dropped off are paused unless the
+// owner has approved them for live copying.
+async function rotateTopDaily(cfg: any) {
+  const r = topDailyRules(cfg);
+  if (!r.enabled) return null;
+  const st = await getRow("top_daily");
+  const day = new Date().toISOString().slice(0, 10);
+  if (st.date === day) return null;
+  const res = await fetch("https://kolscan.io/leaderboard", { headers: { "user-agent": "Mozilla/5.0", accept: "text/html" } });
+  if (!res.ok) { await logEvent("top_daily", `Kolscan HTTP ${res.status}; rotation retried next hour`, "warn"); return null; }
+  const rows = parseKolscan(await res.text());
+  const picks = pickTopDaily(rows, r);
+  if (!picks.length) { await logEvent("top_daily", `Kolscan returned ${rows.length} rows, none passed the pick rules`, "warn"); return null; }
+  const { data: existing } = await db.from("sol_wallets").select("address,strategy,status,copy_live");
+  const byAddr = new Map((existing ?? []).map((w: any) => [w.address, w]));
+  for (const p of picks) {
+    const w: any = byAddr.get(p.address);
+    if (w && (w.strategy ?? "research") !== "top_daily" && w.status === "active") continue; // already watched by research
+    await db.from("sol_wallets").upsert({
+      address: p.address, label: `${p.name} (top daily #${p.rank})`, status: "active", strategy: "top_daily",
+      source: `kolscan.io daily leaderboard rank ${p.rank} (${day})`, stage: w?.copy_live ? "live" : "watch",
+      evidence: { kolscan_daily: { rank: p.rank, profit_sol: p.profitSol, wins: p.wins, losses: p.losses, win_rate: Math.round(p.winRate * 100), date: day } },
+      // New or re-activated: start reading from now, never replay the days it was not watched.
+      ...(w?.status === "active" ? {} : { last_signature: null, consecutive_errors: 0 }),
+      ...(w ? {} : { copy_live: false }),
+    });
+  }
+  const keep = new Set(picks.map((p) => p.address));
+  const dropped = (existing ?? []).filter((w: any) => w.strategy === "top_daily" && w.status === "active" && !keep.has(w.address) && !w.copy_live);
+  for (const w of dropped) await db.from("sol_wallets").update({ status: "paused", last_error: `Dropped off the Kolscan daily top on ${day}` }).eq("address", w.address);
+  stratCache = null;
+  await setRow("top_daily", { date: day, picks: picks.map((p) => ({ rank: p.rank, name: p.name, address: p.address, profit_sol: p.profitSol, win_rate: Math.round(p.winRate * 100) })) });
+  const msg = `🔁 <b>Top-daily traders for ${day}</b> (Kolscan daily leaderboard, ≥${Math.round(r.min_win_rate * 100)}% wins, ${r.min_trades}–${r.max_trades} trades): ` +
+    picks.map((p) => `${esc(p.name)} +${p.profitSol.toFixed(0)} SOL ${Math.round(p.winRate * 100)}%`).join(" · ") + `. Copied on their own paper account; ${dropped.length} dropped.`;
+  await logEvent("top_daily", msg.replace(/<[^>]+>/g, ""));
+  if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, msg).catch(() => {});
+  return { picks: picks.length, dropped: dropped.length };
+}
 async function hourlyMaintenance(cfg: any) {
+  try { await rotateTopDaily(cfg); } catch (e) { await logEvent("top_daily", clean(e), "warn"); }
   const m = await getRow("maintenance");
   if (m.scored_at && Date.now() - Date.parse(m.scored_at) < 3600e3) return null;
   await setRow("maintenance", { ...m, scored_at: new Date().toISOString() });
