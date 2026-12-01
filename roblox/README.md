@@ -1,0 +1,91 @@
+# Roblox market intelligence
+
+Finds where the Robux is on Roblox and turns it into a build spec for an
+**original** game on a proven structure.
+
+```
+public charts ──► teardown of every top earner's store ──► genre ranking ──► blueprint ──► originality gate ──► build
+ (scan)            (teardown.js)                            (market.js)      (blueprint.js)  (originality.js)
+```
+
+## Run it
+
+```bash
+npm run roblox:scan                                  # live scan → roblox/output/{snapshots,reports,blueprints}/
+npm run roblox:scan -- --top 150 --device high_end_phone --country us
+npm run roblox:report                                # re-render from the latest snapshot, offline
+npm run roblox:blueprint -- --genre "Simulation"     # blueprint JSON for one genre
+npm run roblox:check -- my-game.json                 # originality gate; exit 1 if blocked
+```
+
+In the dev sandbox, Node's `fetch` needs `NODE_USE_ENV_PROXY=1` to use the
+proxy. The GitHub runner needs nothing. `.github/workflows/roblox-market.yml`
+scans daily and commits to the `automation/roblox-market` branch.
+
+## Data sources (all public, unauthenticated, read-only)
+
+| What | Endpoint |
+|---|---|
+| Top Earning / Top Playing / Trending / Up-and-Coming charts | `apis.roblox.com/explore-api/v1/get-sort-content` |
+| Genre, subgenre, visits, favorites, created/updated | `games.roblox.com/v1/games` |
+| Every game pass, priced | `apis.roblox.com/game-passes/v1/universes/{id}/game-passes` |
+| Developer products, priced (first 250) | `apis.roblox.com/developer-products/v2/universes/{id}/developerproducts` |
+
+**Top Earning** is Roblox's own ranking by Robux spent in the last 7 days.
+Roblox publishes no revenue per game, so this system reports **ranks and
+store prices, never estimated Robux totals**. Any such number would be invented.
+
+## What the report gives you
+
+- The top earners with their genre, players, like %, age, update recency, and
+  full store (pass count, price range, what the store leans on).
+- **Earn vs players:** rank by players minus rank by Robux. A high positive
+  number means the game earns far more per player than its neighbours. Study
+  those stores first.
+- **Genre opportunity score** (0–100, components shown):
+  35 × top-earner slots held + 30 × share of those earners under a year old
+  (can a new game break in?) + 15 × earn-vs-players + 20 × how little of the
+  genre's players its #1 holds. Damped for genres with fewer than 3 earners.
+- Per genre: which store patterns the winners sell, and the median price they
+  charge for each.
+- **Blueprints** for the top genres: core loop, systems to build, a launch
+  store priced at market medians (≤8 passes, ≤6 repeatable developer
+  products, a currency ladder), a live-ops cadence, and compliance
+  requirements.
+
+## The originality gate
+
+Mechanics, genres and store structures can't be owned. Another game's name,
+description, characters and assets can, and a game carrying them gets DMCA'd
+or moderated off, taking the group's earnings with it. A blueprint ships with
+`identity: {name, theme, description}` set to `null`, and `roblox:check`
+blocks it until all of the following hold:
+
+| Block | Trigger |
+|---|---|
+| `IDENTITY_MISSING` | name, theme or description empty |
+| `NAME_TOO_SIMILAR` | name is ≥80% similar (edit distance) or ≥60% token overlap with any scanned game, after stripping emoji and `[UPD]` tags |
+| `DESCRIPTION_COPIED` | ≥50% token overlap with a scanned game's description |
+| `NAMED_CONTENT_REUSED` | a character/pet/item name we sell matches one a scanned game sells (store conventions like "VIP" or "2x Coins" are exempt) |
+| `ASSET_PROVENANCE` | an asset not marked `original`, `licensed` (with `licenceRef`), or `roblox-creator-store` |
+
+A name sharing a distinctive (non-genre) word with a top game is a warning
+for a human to judge, not a block.
+
+## Limits worth knowing
+
+- Store patterns come from keyword matching. About 70% of passes and 75% of
+  products match a pattern. The rest is named content (a character, pet or
+  vehicle sold by its own name), reported as such rather than guessed.
+- `updated` is Roblox's last-publish stamp. Top earners publish almost daily,
+  so it shows they are actively maintained, not how often content ships.
+- Chart order depends on the device/country filter. The default is `all`/`all`.
+- Age comes from the universe's creation date, which can predate a relaunch.
+
+## Not built yet
+
+Stage 4 onward from the plan: Rojo project scaffold + Luau systems library,
+Lune headless tests, asset pipeline via Open Cloud, publishing via the Open
+Cloud Place Publishing API (needs a Roblox group and an API key the owner
+creates), and the live-ops metrics loop. Ad spend on Roblox sponsored
+experiences is paid media and needs an owner-set cap first.

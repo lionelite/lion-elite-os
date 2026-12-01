@@ -610,6 +610,33 @@ Standalone modules that share the repo but not the architecture above:
   no live mode). `.github/workflows/python-bots.yml` schedules both. The
   copytrade job polls for ~5.5 h, keeps its ledger in the Actions cache, and
   re-dispatches itself, because GitHub drops scheduled runs.
+- **`roblox/`** — Roblox market intelligence (2026-12-01, owner's new Roblox
+  development lane). Reads Roblox's public **Top Earning** chart (Roblox's own
+  ranking by Robux spent in 7 days) plus Top Playing/Trending/Up-and-Coming,
+  pulls details and the full priced store (game passes + up to 250 developer
+  products) of every top earner, classifies the store into monetization patterns,
+  ranks genres by an opportunity score with every component shown, and writes
+  blueprints (core loop, systems, launch store priced at market medians, live-ops
+  cadence, compliance) for the top genres. Read-only: public GETs, no login, no
+  key. **Rank, not revenue:** Roblox publishes no per-game revenue, so the system
+  never prints a Robux or dollar total; a test greps the report for it.
+  **The originality gate is the point:** the owner asked to copy top games
+  outright; that was declined (clones get DMCA'd/moderated off and take the
+  group's earnings and DevEx eligibility with them, and it is a hard line for
+  Claude). What is built copies the *mechanics and store structure*, which are
+  not ownable. A blueprint ships with `identity` null, and `roblox/src/originality.js`
+  blocks it until the name, description, named content and asset provenance are
+  our own. Do not weaken those thresholds to make a look-alike pass. Paid random
+  items in a blueprint carry the odds-disclosure and `ArePaidRandomItemsRestricted`
+  requirements. Network: `games.roblox.com`, `apis.roblox.com` and
+  `thumbnails.roblox.com` are allowed on this sandbox environment; Node's fetch
+  needs `NODE_USE_ENV_PROXY=1` here. Daily `.github/workflows/roblox-market.yml`
+  commits to the unprotected `automation/roblox-market` branch. `roblox/output/` is
+  gitignored on main. Not built yet: Rojo/Luau scaffold, Lune tests, Open Cloud
+  asset upload and publishing (needs an owner-created group + API key), live-ops
+  metrics, and Roblox sponsored ads (paid media, needs an owner cap). Tests in the
+  root `npm test`; `npm run roblox:scan|report|blueprint|check`; docs
+  `roblox/README.md`.
 - **`social-listening/`** — Bluesky firehose (Jetstream) monitor. The
   *listening* half is read-only. A *reply* path does exist and this file
   previously denied it: `social-listening/src/bluesky-delivery.js` has

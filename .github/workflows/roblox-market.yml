@@ -1,0 +1,114 @@
+name: Roblox Market Scan
+
+# Daily read of Roblox's public Top Earning chart: tears down the top earners'
+# stores, ranks genres, and writes build blueprints for original games on the
+# proven structure. Read-only against Roblox (public GETs, no login, no key).
+#
+# Output is committed to the unprotected automation/roblox-market branch, not
+# main — main requires the "test" status check, which a data-only bot push can
+# never satisfy (same lesson as the daily agent and video-learning workflows).
+on:
+  schedule:
+    - cron: '17 14 * * *'
+  workflow_dispatch:
+    inputs:
+      top:
+        description: 'How many top earners to tear down'
+        required: false
+        default: '100'
+      device:
+        description: 'Chart device filter (all, computer, high_end_phone, low_end_phone, console…)'
+        required: false
+        default: 'all'
+      country:
+        description: 'Chart country filter (all, us, gb, br…)'
+        required: false
+        default: 'all'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: roblox-market
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan the Roblox Top Earning chart
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Restore earlier scans so the branch keeps a day-by-day history.
+      - name: Restore scan history
+        run: |
+          if git fetch origin automation/roblox-market 2>/dev/null; then
+            git checkout FETCH_HEAD -- roblox/output/ 2>/dev/null \
+              || echo "No roblox/output/ on the history branch yet."
+          else
+            echo "No automation/roblox-market branch yet. Starting from main."
+          fi
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The scanner uses only Node built-ins, so no npm install is needed.
+      - name: Scan
+        env:
+          TOP: ${{ github.event.inputs.top || '100' }}
+          DEVICE: ${{ github.event.inputs.device || 'all' }}
+          COUNTRY: ${{ github.event.inputs.country || 'all' }}
+        run: |
+          node scripts/roblox-market.js scan --top "$TOP" --device "$DEVICE" --country "$COUNTRY" 2>&1 | tee run.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Summarize the run
+        if: always()
+        run: |
+          {
+            echo '## Roblox market scan'
+            echo
+            echo '```'
+            cat run.log 2>/dev/null || echo 'No output captured.'
+            echo '```'
+            echo
+            sed -n '/^## Headline/,/^## Top/p' roblox/output/reports/latest.md 2>/dev/null | sed '$d' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit the scan to the automation branch
+        run: |
+          git config user.name "Lion Elite Roblox Market"
+          git config user.email "actions@github.com"
+
+          output_tmp="$(mktemp -d)"
+          trap 'rm -rf "$output_tmp"' EXIT
+          cp -a roblox/output/. "$output_tmp/"
+          git reset --hard HEAD
+          git clean -fdx -- roblox/output/
+
+          if git ls-remote --exit-code --heads origin automation/roblox-market >/dev/null 2>&1; then
+            git fetch origin automation/roblox-market
+            git checkout automation/roblox-market
+          else
+            git checkout -B automation/roblox-market
+          fi
+
+          mkdir -p roblox/output
+          cp -a "$output_tmp/." roblox/output/
+
+          # roblox/output/ is gitignored on main so local scans never get
+          # committed by accident; on this branch it is the point.
+          git add -f roblox/output/
+          if git diff --cached --quiet; then
+            echo "No scan changes to commit."
+          else
+            git commit -m "Roblox market scan $(date -u +%F)"
+            git push origin HEAD:automation/roblox-market \
+              || echo "Push skipped because the remote moved. The next run retries."
+          fi

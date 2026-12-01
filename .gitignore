@@ -32,3 +32,7 @@ dump.rdb
 # Python bot community task board (task payloads and results stay local) and caches.
 bots/.state/
 __pycache__/
+
+# Roblox market scans: snapshots, reports and blueprints are committed by the
+# scheduled workflow to the automation/roblox-market branch, not main.
+roblox/output/
