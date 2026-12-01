@@ -66,17 +66,42 @@ async function logEvent(kind: string, message: string, level = "info", wallet: s
 }
 
 // ---------- Solana RPC with retry / backoff ----------
+// If Helius refuses with HTTP 429 (rate limit, or the free plan's monthly credits used up), wallet
+// checks switch to the free public Solana RPC for HELIUS_COOL_MS and then try Helius again, so the
+// tracker keeps detecting trades instead of failing every check. The switch is shared through
+// sol_settings 'rpc_fallback' so every worker follows it.
+const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
+const HELIUS_COOL_MS = 15 * 60e3;
+let heliusCoolUntil = 0;
+const onHelius = () => RPC_URL.includes("helius-rpc.com");
+const rpcUrlNow = () => (onHelius() && Date.now() < heliusCoolUntil ? PUBLIC_RPC : RPC_URL);
+async function loadRpcFallback() {
+  try { const f = await getRow("rpc_fallback"); heliusCoolUntil = Math.max(heliusCoolUntil, Date.parse(f.until ?? "") || 0); } catch { /* ignore */ }
+}
+async function coolHelius(status: number) {
+  const fresh = Date.now() >= heliusCoolUntil;
+  heliusCoolUntil = Date.now() + HELIUS_COOL_MS;
+  if (!fresh) return;
+  await setRow("rpc_fallback", { until: new Date(heliusCoolUntil).toISOString(), status, at: new Date().toISOString() }).catch(() => {});
+  await logEvent("rpc_fallback", `Helius RPC returned HTTP ${status}; using the public Solana RPC for ${HELIUS_COOL_MS / 60e3} minutes`, "warn").catch(() => {});
+}
 async function rpc(method: string, params: unknown[], tries = 4): Promise<any> {
   let delay = 600;
   let lastErr: unknown;
   for (let i = 0; i < tries; i++) {
+    const url = rpcUrlNow();
     try {
-      const r = await fetch(RPC_URL, {
+      const r = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
-      if (r.status === 429 || r.status >= 500) throw new Error(`RPC HTTP ${r.status}`);
+      if (r.status === 429 && url !== PUBLIC_RPC && onHelius()) {
+        await coolHelius(429);
+        lastErr = new Error("RPC HTTP 429 (Helius)");
+        continue; // retry at once on the public RPC
+      }
+      if (r.status === 429 || r.status >= 500) throw new Error(`RPC HTTP ${r.status}${url === PUBLIC_RPC ? " (public RPC)" : ""}`);
       const j = await r.json();
       if (j.error) throw new Error(`RPC ${j.error.code}: ${j.error.message}`);
       return j.result;
@@ -1007,6 +1032,7 @@ async function tickInner() {
   const started = new Date();
   const cfg = await getRow("config");
   const health = await getRow("health");
+  await loadRpcFallback();
   try {
     if (health.last_tick_at && Date.now() - Date.parse(health.last_tick_at) > 10 * 60e3) {
       const mins = Math.round((Date.now() - Date.parse(health.last_tick_at)) / 60e3);
@@ -1044,7 +1070,7 @@ async function tickInner() {
     try { if (await dailySummary(cfg)) results["daily_summary"] = "sent"; } catch (e) { await logEvent("summary_error", clean(e), "warn"); }
     const alerts = await deliverAlerts(cfg);
     await setRow("health", { last_tick_at: started.toISOString(), last_tick_ok: true, last_tick_error: null,
-      last_tick_ms: Date.now() - started.getTime(), last_results: results, last_alerts: alerts, rpc: RPC_URL.replace(/api-key=[^&]+/, "api-key=***") });
+      last_tick_ms: Date.now() - started.getTime(), last_results: results, last_alerts: alerts, rpc: rpcUrlNow().replace(/api-key=[^&]+/, "api-key=***") });
     return { ok: true, results, alerts };
   } catch (e) {
     await setRow("health", { ...health, last_tick_at: started.toISOString(), last_tick_ok: false, last_tick_error: clean(e) });

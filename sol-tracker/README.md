@@ -207,3 +207,12 @@ Helius delivers ~1.5 s after the recorded block second (block time is rounded do
 trade is recorded ~0.9 s after that, and a buy's fill took 0.6 to 1.0 s more. Second pass (2026-11-26): the
 fast path starts a buy's Jupiter quote and RugCheck lookup as soon as it parses the trade (`prefetchBuy`), in
 parallel with the market lookups, and the secrets row is cached for 30 s per warm worker.
+
+### Helius 429 fallback (2026-12-01)
+
+From about 12:00 UTC on 2026-11-30 every Helius RPC call returned HTTP 429 and its webhooks stopped
+(last at 11:26 UTC), which points to the free plan's monthly credits being used up. `rpc()` now
+switches to the public Solana RPC for 15 minutes whenever Helius answers 429 (shared via
+`sol_settings` key `rpc_fallback`), then tries Helius again. Without webhooks, trades are found by the
+minute poll, so copies land up to about a minute late until Helius is back. Research and discovery
+use Helius' parsed-history API and pause in effect until then. They are also the largest credit users.
