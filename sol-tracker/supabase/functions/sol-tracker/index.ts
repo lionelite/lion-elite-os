@@ -1040,46 +1040,67 @@ async function pollTelegram(cfg: any) {
   await setRow("telegram_poll", { offset, awaiting: (count ?? 0) > 0 });
   return handled;
 }
+// Daily revenue report (Telegram, 9 pm New York; POST /summary sends one now). "Today" is the New York
+// calendar day. Paper and real money are always reported separately: a paper result is evidence, not
+// revenue, and the report must never let one be read as the other.
 async function dailySummary(cfg: any, force = false) {
   const nyNow = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
   const date = `${nyNow.getFullYear()}-${String(nyNow.getMonth() + 1).padStart(2, "0")}-${String(nyNow.getDate()).padStart(2, "0")}`;
   const ds = await getRow("daily_summary");
   if (!force && (nyNow.getHours() < 21 || ds.date === date)) return null;
+  // Start of today in New York, as a UTC instant.
+  const offsetMs = Date.now() - nyNow.getTime();
+  const dayStart = new Date(new Date(nyNow.getFullYear(), nyNow.getMonth(), nyNow.getDate()).getTime() + offsetMs).toISOString();
   const since = await lastResetAt();
-  const dayAgo = new Date(Date.now() - 24 * 3600e3).toISOString();
-  const [{ cash, open }, { data: closed }, { data: skips }, { data: wallets }, { data: research }, strat] = await Promise.all([
-    paperState(cfg),
+  const [{ data: closed }, { data: buys }, { data: skips }, { data: wallets }, { data: research }, { data: liveDay }, strat] = await Promise.all([
     db.from("sol_paper_positions").select("wallet,realized_usd,cost_usd,closed_at").eq("status", "closed").gte("opened_at", since),
-    db.from("sol_paper_ledger").select("note").eq("type", "skip").gte("at", dayAgo),
-    db.from("sol_wallets").select("label,stage,copy_live,score").eq("status", "active"),
-    db.from("sol_research").select("status,metrics,completed_at").gte("completed_at", dayAgo),
+    db.from("sol_paper_ledger").select("delay_seconds").eq("type", "buy").gte("at", dayStart),
+    db.from("sol_paper_ledger").select("note").eq("type", "skip").gte("at", dayStart),
+    db.from("sol_wallets").select("address,label,stage,copy_live,status,strategy"),
+    db.from("sol_research").select("metrics").gte("completed_at", dayStart),
+    db.from("sol_live_positions").select("sol_in,sol_out,status,closed_at").eq("status", "closed").gte("closed_at", dayStart),
     walletStrategies(),
   ]);
-  const realized = (closed ?? []).reduce((s: number, r: any) => s + Number(r.realized_usd), 0);
-  const byStrat = ["research", "top_daily"].map((k) => {
-    const xs = (closed ?? []).filter((c: any) => (strat.get(c.wallet) ?? "research") === k);
-    const net = xs.reduce((s: number, c: any) => s + Number(c.realized_usd), 0);
-    const avg = xs.length ? xs.reduce((s: number, c: any) => s + Number(c.realized_usd) / Number(c.cost_usd || 1), 0) / xs.length * 100 : 0;
-    return `${k === "top_daily" ? "Top daily" : "Research"}: ${xs.length} trades ${usd(net)} (avg ${avg.toFixed(1)}%, ${xs.filter((c: any) => Number(c.realized_usd) > 0).length} wins)`;
-  }).join(" · ");
-  const today = (closed ?? []).filter((r: any) => r.closed_at >= dayAgo);
-  const openCost = open.reduce((s: number, o: any) => s + Number(o.cost_usd) * (Number(o.qty_open) / Number(o.qty)), 0);
+  const label = new Map((wallets ?? []).map((w: any) => [w.address, String(w.label).replace(/\s*\((watch|top daily #\d+)\)$/, "")]));
+  const pct = (xs: any[]) => (xs.length ? xs.reduce((s, c) => s + Number(c.realized_usd) / Number(c.cost_usd || 1), 0) / xs.length * 100 : 0);
+  const sum = (xs: any[]) => xs.reduce((s, c) => s + Number(c.realized_usd), 0);
+  const today = (closed ?? []).filter((c: any) => c.closed_at >= dayStart);
+  const stratLine = (k: string, name: string) => {
+    const t = today.filter((c: any) => (strat.get(c.wallet) ?? "research") === k);
+    const tot = (closed ?? []).filter((c: any) => (strat.get(c.wallet) ?? "research") === k);
+    return `<b>${name}</b>: today ${t.length} trades ${usd(sum(t))} (avg ${pct(t).toFixed(1)}%, ${t.filter((c: any) => Number(c.realized_usd) > 0).length} wins) · since reset ${tot.length} trades ${usd(sum(tot))}`;
+  };
+  const byTrader: Record<string, any[]> = {};
+  for (const c of today) (byTrader[c.wallet] ??= []).push(c);
+  const ranked = Object.entries(byTrader).map(([w, xs]) => ({ name: label.get(w) ?? w.slice(0, 6), n: xs.length, net: sum(xs) })).sort((a, b) => b.net - a.net);
+  const traderLine = ranked.length
+    ? `Best: ${ranked.slice(0, 2).map((r) => `${esc(r.name)} ${usd(r.net)} (${r.n})`).join(", ")} · Worst: ${ranked.slice(-2).reverse().map((r) => `${esc(r.name)} ${usd(r.net)} (${r.n})`).join(", ")}`
+    : "No copies closed today.";
+  const delays = (buys ?? []).map((b: any) => Number(b.delay_seconds)).filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+  const med = delays.length ? delays[Math.floor(delays.length / 2)] : null;
   const skipBy: Record<string, number> = {};
   for (const k of skips ?? []) { const key = String(k.note ?? "").split(":")[0]; skipBy[key] = (skipBy[key] ?? 0) + 1; }
   const topSkips = Object.entries(skipBy).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
   const lc = liveCfg(cfg);
   const kp = liveKeypair();
+  const liveToday = (liveDay ?? []).reduce((s: number, r: any) => s + Number(r.sol_out ?? 0) - Number(r.sol_in ?? 0), 0);
+  const sol = await solUsd();
+  const eligible = (wallets ?? []).filter((w: any) => w.stage === "eligible").map((w: any) => label.get(w.address));
+  const live = (wallets ?? []).filter((w: any) => w.copy_live).map((w: any) => label.get(w.address));
   const passed = (research ?? []).filter((r: any) => r.metrics?.assessment?.qualifies).length;
+  const fb = await getRow("rpc_fallback");
+  const heliusOut = fb.exhausted && Date.parse(fb.until ?? "") > Date.now();
   const lines = [
-    `📊 <b>Daily summary</b> (${date})`,
-    `<b>Paper</b> since reset: realized ${usd(realized)} over ${closed?.length ?? 0} closed copies; cash ${usd(cash)} + ${usd(openCost)} in ${open.length} open.`,
-    `<b>By strategy</b>: ${byStrat}`,
-    `Last 24h: ${today.length} closed, ${usd(today.reduce((s: number, r: any) => s + Number(r.realized_usd), 0))}.${topSkips ? ` Skipped: ${topSkips}.` : ""}`,
-    `<b>Traders</b>: ${(wallets ?? []).map((w: any) => `${esc(w.label)} ${w.copy_live ? "LIVE" : w.stage ?? "watch"} ${w.score ? `${w.score.n} trades ${usd(w.score.net)}` : "unscored"}`).join(" · ") || "none active"}`,
-    `<b>Research</b> last 24h: ${research?.length ?? 0} finished, ${passed} passed.`,
-    `<b>Live</b>: ${lc.enabled ? "on" : "off"}, wallet ${kp ? "connected" : "not connected"}` +
-      (kp ? `, balance ${fmt(await walletSol(kp.publicKey.toBase58()), 3)} SOL, spent ${fmt(await liveSpentSol(), 2)}/${lc.total_cap_sol} SOL, realized ${fmt(await liveRealizedSol(), 3)} SOL` : "") + ".",
-  ];
+    `📊 <b>Daily revenue report</b> — ${date}`,
+    `💵 <b>Real money</b>: ${kp && lc.enabled ? `today ${liveToday >= 0 ? "+" : ""}${liveToday.toFixed(3)} SOL${sol ? ` (${usd(liveToday * sol)})` : ""} · total realized ${fmt(await liveRealizedSol(), 3)} SOL · spent ${fmt(await liveSpentSol(), 2)}/${lc.total_cap_sol} SOL` : `none (live trading ${lc.enabled ? "on" : "off"}, wallet ${kp ? "connected" : "not connected"})`}`,
+    `🧪 <b>Paper</b> (simulated, real Jupiter prices): today ${usd(sum(today))} over ${today.length} closed copies`,
+    stratLine("research", "Research"),
+    stratLine("top_daily", "Top daily"),
+    traderLine,
+    `⏱ Copy speed today: median ${med == null ? "n/a" : med.toFixed(1) + " s"} over ${delays.length} buys${heliusOut ? " (Helius credits used up: polling once a minute)" : ""}`,
+    topSkips ? `Skipped today: ${topSkips}` : "",
+    `🏁 Live-ready: ${eligible.length ? eligible.map(esc).join(", ") + " (approve in Telegram)" : "none yet"} · Live now: ${live.length ? live.map(esc).join(", ") : "none"} · Research passed today: ${passed}`,
+  ].filter(Boolean);
   if (!force) await setRow("daily_summary", { date, sent_at: new Date().toISOString() });
   if (TG_TOKEN && cfg.telegram_chat_id) await tgSend(cfg.telegram_chat_id, lines.join("\n").slice(0, 3900));
   return lines;
