@@ -1,0 +1,158 @@
+--!strict
+-- Comet Catchers: every tunable number in one place.
+--
+-- Store prices come from the 2026-12-01 Simulation/Tycoon blueprint (median
+-- of what that genre's top earners charge for the same kind of item, rounded
+-- to a store price). Product ids are 0 until the products are created on
+-- Roblox; PurchaseService refuses to sell an id of 0.
+--
+-- Pure data: no Roblox API calls, so Lune tests require it directly.
+
+local Config = {}
+
+Config.CURRENCY = "Stardust"
+Config.DATA_VERSION = 1
+Config.DATASTORE_NAME = "CometCatchers_Profiles_v1"
+
+-- Economy ---------------------------------------------------------------
+Config.BASE_SLOTS = 3 -- pedestals a new player has
+Config.REBIRTH_SLOT_BONUS_MAX = 3 -- +1 pedestal per Supernova, up to this
+Config.INVENTORY_CAP = 150
+
+Config.OBSERVATORY = {
+	baseCost = 50,
+	costGrowth = 1.55,
+	multPerLevel = 0.25, -- income × (1 + 0.25 × level)
+	maxLevel = 60,
+}
+
+-- Chosen by tools/sweep against the greedy-player simulation: first Supernova
+-- ~15 min free / ~8 min with 2x, second ~70 min later. Starlings survive a
+-- Supernova, so income snowballs; a gentle cost curve (2.5–4x) let the second
+-- arrive in under 5 minutes and solved the game in one sitting.
+Config.SUPERNOVA = {
+	baseCost = 600000,
+	costGrowth = 20,
+	multPerRebirth = 0.5, -- income × (1 + 0.5 × rebirths)
+}
+
+Config.OFFLINE = {
+	maxSeconds = 8 * 60 * 60,
+	rate = 0.5, -- share of income earned while away
+}
+
+Config.COMET = {
+	intervalSeconds = 12, -- one comet lands on each claimed plot this often
+	incomeSeconds = 20, -- a comet is worth this many seconds of income…
+	minReward = 10, -- …but never less than this
+	starlingChance = 0.12, -- chance a comet carries a Starling (rolled on the Dusk table)
+	despawnSeconds = 30,
+}
+
+-- Starlings: original creatures. id → definition. -----------------------
+Config.SPECIES = {
+	glimmer = { name = "Glimmer", rarity = "Common", income = 1, color = { 255, 244, 180 } },
+	driftwing = { name = "Driftwing", rarity = "Uncommon", income = 5, color = { 150, 220, 255 } },
+	nebulynx = { name = "Nebulynx", rarity = "Rare", income = 22, color = { 180, 120, 255 } },
+	auroraptor = { name = "Auroraptor", rarity = "Epic", income = 90, color = { 90, 255, 170 } },
+	quasarkoi = { name = "Quasarkoi", rarity = "Legendary", income = 400, color = { 255, 170, 60 } },
+	celestoad = { name = "Celestoad", rarity = "Mythic", income = 2000, color = { 255, 80, 160 } },
+}
+
+-- Rarity order, most common first. Luck boosts every tier above the first in a capsule.
+Config.RARITY_ORDER = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic" }
+
+-- Star Capsules. `weights` are relative; displayed odds are computed from the
+-- same table the roll uses (Capsules.odds), so they can never disagree.
+Config.CAPSULES = {
+	dusk = {
+		name = "Dusk Capsule",
+		cost = 150,
+		currency = "Stardust",
+		weights = { glimmer = 70, driftwing = 25, nebulynx = 5 },
+	},
+	twilight = {
+		name = "Twilight Capsule",
+		cost = 3000,
+		currency = "Stardust",
+		weights = { driftwing = 55, nebulynx = 35, auroraptor = 9, quasarkoi = 1 },
+	},
+	eclipse = {
+		name = "Eclipse Capsule",
+		cost = 60000,
+		currency = "Stardust",
+		weights = { nebulynx = 50, auroraptor = 38, quasarkoi = 11, celestoad = 1 },
+	},
+	-- Bought with Robux → a paid random item: odds shown before purchase, and
+	-- refused wherever PolicyService says paid random items are restricted.
+	cometcore = {
+		name = "Comet Core Capsule",
+		currency = "Robux",
+		productKey = "cometCoreCapsule",
+		weights = { auroraptor = 70, quasarkoi = 27, celestoad = 3 },
+	},
+}
+
+Config.LUCK = {
+	telescopePass = 1.5, -- Lucky Telescope game pass
+	boostProduct = 2, -- 15-minute Luck Boost
+}
+
+-- Store -----------------------------------------------------------------
+-- Game passes: one-time, owned forever. `kind` drives the grant.
+Config.PASSES = {
+	vip = { id = 0, price = 249, name = "VIP", kind = "incomeMult", value = 1.2, perks = { "+20% Stardust", "VIP chat tag", "75% offline earnings" } },
+	doubleStardust = { id = 0, price = 249, name = "2x Stardust", kind = "incomeMult", value = 2 },
+	extraPedestals = { id = 0, price = 299, name = "+3 Pedestals", kind = "slots", value = 3 },
+	cometMagnet = { id = 0, price = 189, name = "Comet Magnet", kind = "magnet", value = 1, perks = { "Comets on your plot fly to you", "+40% walk speed" } },
+	luckyTelescope = { id = 0, price = 399, name = "Lucky Telescope", kind = "luck", value = 1.5 },
+	auroraTrail = { id = 0, price = 139, name = "Aurora Trail", kind = "cosmetic", value = 1 },
+	starterPack = { id = 0, price = 199, name = "Starter Pack", kind = "starter", value = 1, perks = { "2,500 Stardust", "A Driftwing" } },
+	instantShower = { id = 0, price = 99, name = "Comet Shower Button", kind = "shower", value = 1, perks = { "Call a 10-comet shower once every 10 minutes" } },
+}
+
+-- Developer products: repeatable purchases.
+Config.PRODUCTS = {
+	stardust1 = { id = 0, price = 69, kind = "stardustSeconds", value = 10 * 60, label = "10 minutes of income" },
+	stardust2 = { id = 0, price = 179, kind = "stardustSeconds", value = 30 * 60, label = "30 minutes of income" },
+	stardust3 = { id = 0, price = 349, kind = "stardustSeconds", value = 75 * 60, label = "75 minutes of income" },
+	stardust4 = { id = 0, price = 899, kind = "stardustSeconds", value = 4 * 60 * 60, label = "4 hours of income" },
+	stardust5 = { id = 0, price = 1799, kind = "stardustSeconds", value = 10 * 60 * 60, label = "10 hours of income" },
+	cometCoreCapsule = { id = 0, price = 249, kind = "capsule", value = "cometcore", label = "Comet Core Capsule", paidRandom = true },
+	luckBoost = { id = 0, price = 249, kind = "luckBoost", value = 15 * 60, label = "2x Luck for 15 minutes" },
+	doubleBoost = { id = 0, price = 189, kind = "doubleBoost", value = 30 * 60, label = "2x Stardust for 30 minutes" },
+	meteorShower = { id = 0, price = 199, kind = "serverShower", value = 10 * 60, label = "2x Stardust for the whole server, 10 minutes" },
+	skipShower = { id = 0, price = 99, kind = "shower", value = 10, label = "Instant 10-comet shower" },
+}
+
+-- Stardust packs pay out a duration of the buyer's current income (with a
+-- floor), so a pack stays worth buying at every stage instead of becoming
+-- pocket change after the first Supernova.
+Config.STARDUST_PACK_FLOOR_PER_SECOND = 5
+
+-- Playing with friends pays: +10% Stardust per friend in the server, capped.
+-- Makes co-play the rational choice (and co-play is a discovery signal).
+Config.FRIENDS = {
+	perFriend = 0.1,
+	maxFriends = 3,
+}
+
+-- Onboarding funnel steps, logged once per player (AnalyticsService).
+Config.FTUE_STEPS = {
+	"joined",
+	"welcome_gift",
+	"first_comet",
+	"first_upgrade",
+	"first_capsule",
+	"tutorial_done",
+	"first_supernova",
+}
+
+-- Daily login streak: day N pays N × this many seconds of income (floor 100).
+Config.DAILY = {
+	incomeSecondsPerDay = 60,
+	floor = 100,
+	maxStreak = 7,
+}
+
+return Config

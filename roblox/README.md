@@ -82,10 +82,20 @@ for a human to judge, not a block.
 - Chart order depends on the device/country filter. The default is `all`/`all`.
 - Age comes from the universe's creation date, which can predate a relaunch.
 
+## Games
+
+| Game | Genre (blueprint) | Status |
+|---|---|---|
+| [`games/comet-catchers`](games/comet-catchers/README.md) | Simulation / Tycoon (2026-12-01) | Built, with tests passing (Lune), place file building (Rojo), lint clean (selene) and the originality gate passed. Not yet playtested in Studio or published. |
+
+`.github/workflows/roblox-game.yml` lints, tests, builds the place file
+(uploaded as an artifact) and re-runs the originality gate against a live scan
+on every change under `roblox/games/`.
+
 ## Not built yet
 
-Stage 4 onward from the plan: Rojo project scaffold + Luau systems library,
-Lune headless tests, asset pipeline via Open Cloud, publishing via the Open
-Cloud Place Publishing API (needs a Roblox group and an API key the owner
-creates), and the live-ops metrics loop. Ad spend on Roblox sponsored
-experiences is paid media and needs an owner-set cap first.
+Publishing through the Open Cloud API needs a Roblox group and an API key,
+both created by the owner. Also not built: asset upload for the thumbnail and
+icon, and the live-ops metrics loop that reads the game's own analytics. Ad
+spend on Roblox sponsored experiences is paid media and needs an owner-set
+cap first.

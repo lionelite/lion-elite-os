@@ -1,0 +1,518 @@
+--!strict
+-- Session lifecycle, the income tick, comets, client actions and product
+-- grants. The client only ever *asks*; every rule is checked here.
+
+local AnalyticsService = game:GetService("AnalyticsService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared.Config)
+local Economy = require(Shared.Economy)
+local Capsules = require(Shared.Capsules)
+
+local DataService = require(script.Parent.DataService)
+local PurchaseService = require(script.Parent.PurchaseService)
+local WorldService = require(script.Parent.WorldService)
+
+local GameService = {}
+
+type Session = {
+	profile: Economy.Profile,
+	plot: WorldService.Plot?,
+	actionTimes: { number },
+	lastEquippedKey: string,
+}
+
+local sessions: { [Player]: Session } = {}
+local rng = Random.new()
+local serverBoostUntil = 0
+local SHOWER_COOLDOWN = 10 * 60
+local ACTIONS_PER_SECOND = 8
+
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+local actionRemote = Instance.new("RemoteFunction")
+actionRemote.Name = "Action"
+actionRemote.Parent = remotes
+local stateRemote = Instance.new("RemoteEvent")
+stateRemote.Name = "State"
+stateRemote.Parent = remotes
+local toastRemote = Instance.new("RemoteEvent")
+toastRemote.Name = "Toast"
+toastRemote.Parent = remotes
+-- A new Starling gets a reveal card, not a line of text: it is the game's
+-- main "something happened" moment.
+local revealRemote = Instance.new("RemoteEvent")
+revealRemote.Name = "Reveal"
+revealRemote.Parent = remotes
+-- Floating "+N" where a comet was caught.
+local popRemote = Instance.new("RemoteEvent")
+popRemote.Name = "Pop"
+popRemote.Parent = remotes
+
+-- Friends in the same server (computed at join, symmetric). IsFriendsWith
+-- yields and can fail; a failure just means no bonus for that pair.
+local friendsHere: { [Player]: { [Player]: boolean } } = {}
+
+local function recountFriends(player: Player)
+	friendsHere[player] = friendsHere[player] or {}
+	for _, other in Players:GetPlayers() do
+		if other ~= player then
+			local ok, isFriend = pcall(player.IsFriendsWith, player, other.UserId)
+			if ok and isFriend then
+				friendsHere[player][other] = true
+				friendsHere[other] = friendsHere[other] or {}
+				friendsHere[other][player] = true
+			end
+		end
+	end
+end
+
+local function friendCount(player: Player): number
+	local n = 0
+	for other in friendsHere[player] or {} do
+		if other.Parent then
+			n += 1
+		end
+	end
+	return n
+end
+
+-- Pass perks plus the friends-in-server bonus.
+local function perksFor(player: Player): Economy.Perks
+	local perks = PurchaseService.perks(player)
+	perks.incomeMult *= Economy.friendMult(Config, friendCount(player))
+	return perks
+end
+
+local function analytics(fn: () -> ())
+	-- Analytics must never break gameplay.
+	pcall(fn)
+end
+
+local function luckFor(player: Player, profile: Economy.Profile): number
+	local luck = perksFor(player).luck
+	if profile.boosts.luckUntil > os.time() then
+		luck *= Config.LUCK.boostProduct
+	end
+	return luck
+end
+
+local function income(player: Player, profile: Economy.Profile): number
+	return Economy.incomePerSecond(Config, profile, perksFor(player), os.time(), serverBoostUntil > os.time())
+end
+
+local function toast(player: Player, text: string)
+	toastRemote:FireClient(player, text)
+end
+
+local function pushState(player: Player)
+	local session = sessions[player]
+	if not session then
+		return
+	end
+	local profile = session.profile
+	local perks = perksFor(player)
+	local now = os.time()
+	local equipped = Economy.equipped(Config, profile, perks)
+	local slots = Economy.slots(Config, profile, perks)
+
+	-- Redraw pedestals only when the lineup actually changed.
+	local equippedKey = table.concat(equipped, ",") .. "|" .. slots
+	if session.plot and equippedKey ~= session.lastEquippedKey then
+		session.lastEquippedKey = equippedKey
+		WorldService.showStarlings(session.plot, equipped, slots)
+	end
+	if session.plot then
+		WorldService.updateObservatory(session.plot, profile.observatory, profile.rebirths)
+	end
+
+	local counts = {}
+	for _, species in profile.starlings do
+		counts[species] = (counts[species] or 0) + 1
+	end
+
+	stateRemote:FireClient(player, {
+		stardust = profile.stardust,
+		income = income(player, profile),
+		observatory = profile.observatory,
+		upgradeCost = Economy.upgradeCost(Config, profile.observatory),
+		rebirths = profile.rebirths,
+		supernovaCost = Economy.supernovaCost(Config, profile.rebirths),
+		rebirthMult = Economy.rebirthMult(Config, profile.rebirths + 1),
+		starlings = counts,
+		inventory = #profile.starlings,
+		inventoryCap = Config.INVENTORY_CAP,
+		equipped = equipped,
+		slots = slots,
+		doubleLeft = math.max(0, profile.boosts.doubleUntil - now),
+		luckLeft = math.max(0, profile.boosts.luckUntil - now),
+		serverBoostLeft = math.max(0, serverBoostUntil - now),
+		dailyReady = profile.daily.lastDay ~= now // 86400,
+		dailyStreak = profile.daily.streak,
+		showerReady = PurchaseService.owns(player, "instantShower") and now - profile.lastShowerAt >= SHOWER_COOLDOWN,
+		paidRandomRestricted = PurchaseService.isPaidRandomRestricted(player),
+		friends = friendCount(player),
+		friendBonus = Economy.friendMult(Config, friendCount(player)),
+	})
+end
+
+local function giveStarling(player: Player, profile: Economy.Profile, species: string, source: string): boolean
+	if not Economy.addStarling(Config, profile, species) then
+		toast(player, "Your Starling collection is full!")
+		return false
+	end
+	local def = Config.SPECIES[species]
+	revealRemote:FireClient(player, { species = species, name = def.name, rarity = def.rarity, income = def.income, color = def.color, source = source })
+	return true
+end
+
+-- Logs an onboarding funnel step the first time this player reaches it.
+local function reachStep(player: Player, profile: Economy.Profile, step: string)
+	local index = Economy.reachStep(Config, profile, step)
+	if index then
+		analytics(function()
+			AnalyticsService:LogOnboardingFunnelStepEvent(player, index, step)
+		end)
+	end
+end
+
+local WELCOME_COLOR = Color3.fromRGB(120, 220, 255)
+
+-- `gift` makes every comet in this drop carry that Starling (welcome comet).
+local function dropCometsFor(player: Player, count: number, gift: string?)
+	local session = sessions[player]
+	if not session or not session.plot then
+		return
+	end
+	local magnet = PurchaseService.owns(player, "cometMagnet")
+	for _ = 1, count do
+		WorldService.dropComet(session.plot, magnet, function(collector, position)
+			local s = sessions[collector]
+			if not s then
+				return
+			end
+			local reward = Economy.cometReward(Config, income(collector, s.profile))
+			Economy.add(s.profile, reward)
+			popRemote:FireClient(collector, { amount = reward, position = position })
+			reachStep(collector, s.profile, "first_comet")
+			if gift then
+				if giveStarling(collector, s.profile, gift, "your welcome comet") then
+					reachStep(collector, s.profile, "welcome_gift")
+				end
+			elseif rng:NextNumber() < Config.COMET.starlingChance then
+				giveStarling(collector, s.profile, Capsules.roll(Config, "dusk", 1, rng:NextNumber()), "a comet")
+			end
+			analytics(function()
+				AnalyticsService:LogEconomyEvent(collector, Enum.AnalyticsEconomyFlowType.Source, Config.CURRENCY, reward, s.profile.stardust, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "comet")
+			end)
+			pushState(collector)
+		end, if gift then WELCOME_COLOR else nil)
+		task.wait(0.15)
+	end
+end
+
+-- Client actions -----------------------------------------------------------
+
+local actions: { [string]: (Player, Session, any) -> (boolean, any) } = {}
+
+function actions.buyUpgrade(player, session)
+	local cost = Economy.upgradeCost(Config, session.profile.observatory)
+	local ok, err = Economy.buyUpgrade(Config, session.profile)
+	if ok then
+		reachStep(player, session.profile, "first_upgrade")
+		analytics(function()
+			AnalyticsService:LogEconomyEvent(player, Enum.AnalyticsEconomyFlowType.Sink, Config.CURRENCY, cost, session.profile.stardust, Enum.AnalyticsEconomyTransactionType.Shop.Name, "observatory_" .. session.profile.observatory)
+		end)
+	end
+	return ok, err
+end
+
+function actions.openCapsule(player, session, capsuleId)
+	local capsule = Config.CAPSULES[capsuleId]
+	if type(capsuleId) ~= "string" or not capsule or capsule.currency ~= "Stardust" then
+		return false, "BAD_CAPSULE"
+	end
+	if #session.profile.starlings >= Config.INVENTORY_CAP then
+		return false, "INVENTORY_FULL"
+	end
+	if not Economy.spend(session.profile, capsule.cost) then
+		return false, "NOT_ENOUGH"
+	end
+	local species = Capsules.roll(Config, capsuleId, luckFor(player, session.profile), rng:NextNumber())
+	giveStarling(player, session.profile, species, capsule.name)
+	reachStep(player, session.profile, "first_capsule")
+	analytics(function()
+		AnalyticsService:LogEconomyEvent(player, Enum.AnalyticsEconomyFlowType.Sink, Config.CURRENCY, capsule.cost, session.profile.stardust, Enum.AnalyticsEconomyTransactionType.Shop.Name, capsuleId)
+	end)
+	return true, species
+end
+
+function actions.supernova(player, session)
+	local ok, err = Economy.supernova(Config, session.profile)
+	if ok then
+		toast(player, ("SUPERNOVA! Permanent x%.1f Stardust."):format(Economy.rebirthMult(Config, session.profile.rebirths)))
+		reachStep(player, session.profile, "first_supernova")
+		analytics(function()
+			AnalyticsService:LogCustomEvent(player, "supernova", session.profile.rebirths)
+		end)
+	end
+	return ok, err
+end
+
+function actions.claimDaily(player, session)
+	local reward, err = Economy.claimDaily(Config, session.profile, income(player, session.profile), os.time())
+	if reward then
+		toast(player, ("Day %d streak: +%d %s"):format(session.profile.daily.streak, reward, Config.CURRENCY))
+	end
+	return reward ~= nil, err
+end
+
+function actions.callShower(player, session)
+	if not PurchaseService.owns(player, "instantShower") then
+		return false, "NOT_OWNED"
+	end
+	if os.time() - session.profile.lastShowerAt < SHOWER_COOLDOWN then
+		return false, "COOLDOWN"
+	end
+	session.profile.lastShowerAt = os.time()
+	task.spawn(dropCometsFor, player, 10)
+	return true, nil
+end
+
+function actions.getOdds(player, session, capsuleId)
+	if type(capsuleId) ~= "string" or not Config.CAPSULES[capsuleId] then
+		return false, "BAD_CAPSULE"
+	end
+	local list = {}
+	for _, o in Capsules.odds(Config, capsuleId, luckFor(player, session.profile)) do
+		local def = Config.SPECIES[o.species]
+		table.insert(list, { name = def.name, rarity = def.rarity, income = def.income, chance = Capsules.formatChance(o.chance) })
+	end
+	return true, list
+end
+
+function actions.getCatalog(player)
+	return true, PurchaseService.catalog(player)
+end
+
+function actions.buyPass(player, _, passKey)
+	if type(passKey) ~= "string" then
+		return false, "UNKNOWN"
+	end
+	return PurchaseService.promptPass(player, passKey)
+end
+
+function actions.buyProduct(player, session, productKey)
+	if type(productKey) ~= "string" then
+		return false, "UNKNOWN"
+	end
+	local product = Config.PRODUCTS[productKey]
+	if product and product.kind == "capsule" and #session.profile.starlings >= Config.INVENTORY_CAP then
+		return false, "INVENTORY_FULL" -- never take Robux for a Starling we cannot store
+	end
+	return PurchaseService.promptProduct(player, productKey)
+end
+
+function actions.finishTutorial(player, session)
+	session.profile.tutorialDone = true
+	reachStep(player, session.profile, "tutorial_done")
+	return true, nil
+end
+
+actionRemote.OnServerInvoke = function(player: Player, name: any, arg: any)
+	local session = sessions[player]
+	if not session or type(name) ~= "string" or not actions[name] then
+		return false, "BAD_REQUEST"
+	end
+	-- Rate limit: a sliding one-second window.
+	local now = os.clock()
+	local times = session.actionTimes
+	while #times > 0 and now - times[1] > 1 do
+		table.remove(times, 1)
+	end
+	if #times >= ACTIONS_PER_SECOND then
+		return false, "SLOW_DOWN"
+	end
+	table.insert(times, now)
+
+	local ok, result, detail = pcall(actions[name], player, session, arg)
+	if not ok then
+		warn(("[GameService] action %s failed: %s"):format(name, tostring(result)))
+		return false, "ERROR"
+	end
+	pushState(player)
+	return result, detail
+end
+
+-- Product grants (called from PurchaseService inside an idempotent receipt) --
+
+local function currentIncome(player: Player, profile: Economy.Profile): number
+	return Economy.incomePerSecond(Config, profile, PurchaseService.perks(player), os.time(), false)
+end
+
+local grantHandlers = {
+	stardustSeconds = function(player, profile, product)
+		local amount = Economy.stardustPack(Config, currentIncome(player, profile), product.value)
+		Economy.add(profile, amount)
+		toast(player, ("+%d %s"):format(amount, Config.CURRENCY))
+		return true
+	end,
+	capsule = function(player, profile, product)
+		local species = Capsules.roll(Config, product.value, luckFor(player, profile), rng:NextNumber())
+		return giveStarling(player, profile, species, Config.CAPSULES[product.value].name)
+	end,
+	luckBoost = function(_, profile, product)
+		profile.boosts.luckUntil = math.max(os.time(), profile.boosts.luckUntil) + product.value
+		return true
+	end,
+	doubleBoost = function(_, profile, product)
+		profile.boosts.doubleUntil = math.max(os.time(), profile.boosts.doubleUntil) + product.value
+		return true
+	end,
+	serverShower = function(player, _, product)
+		serverBoostUntil = math.max(os.time(), serverBoostUntil) + product.value
+		for _, other in Players:GetPlayers() do
+			toast(other, ("%s started a Meteor Shower: 2x Stardust for everyone!"):format(player.DisplayName))
+		end
+		return true
+	end,
+	shower = function(player, _, product)
+		task.spawn(dropCometsFor, player, product.value)
+		return true
+	end,
+	["pass:starter"] = function(player, profile)
+		if profile.passGrants.starterPack then
+			return true
+		end
+		profile.passGrants.starterPack = true
+		Economy.add(profile, 2500)
+		giveStarling(player, profile, "driftwing", "the Starter Pack")
+		return true
+	end,
+	["pass:magnet"] = function(player)
+		local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.WalkSpeed = 16 * 1.4
+		end
+		return true
+	end,
+}
+
+-- Lifecycle ------------------------------------------------------------------
+
+local function onCharacter(player: Player, character: Model)
+	local session = sessions[player]
+	if session and session.plot then
+		character:PivotTo(session.plot.spawnCFrame)
+	end
+	if PurchaseService.owns(player, "cometMagnet") then
+		local humanoid = character:WaitForChild("Humanoid") :: Humanoid
+		humanoid.WalkSpeed = 16 * 1.4
+	end
+end
+
+local function onPlayerAdded(player: Player)
+	PurchaseService.onPlayerAdded(player)
+	local profile = DataService.load(player)
+	if not profile or not player.Parent then
+		return
+	end
+	reachStep(player, profile, "joined")
+	local firstSession = Economy.isFirstSession(profile)
+
+	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "" }
+	sessions[player] = session
+
+	-- One-time pass items bought outside the game (website, another server).
+	if PurchaseService.owns(player, "starterPack") then
+		grantHandlers["pass:starter"](player, profile, Config.PASSES.starterPack)
+	end
+
+	local away = Economy.offlineEarnings(Config, profile, PurchaseService.perks(player), os.time())
+	if away > 0 then
+		Economy.add(profile, away)
+		task.delay(3, toast, player, ("Your Starlings earned %d %s while you were away."):format(away, Config.CURRENCY))
+	end
+	profile.lastSeen = os.time()
+
+	player.CharacterAdded:Connect(function(character)
+		onCharacter(player, character)
+	end)
+	if player.Character then
+		onCharacter(player, player.Character)
+	end
+	if not session.plot then
+		toast(player, "This server's observatories are all taken. You can still collect in a friend's server!")
+	end
+
+	-- Friends bonus applies both ways, so refresh everyone it touches.
+	recountFriends(player)
+	for other in friendsHere[player] or {} do
+		if friendCount(other) <= Config.FRIENDS.maxFriends then
+			toast(other, ("%s joined: +%d%% Stardust for playing together!"):format(player.DisplayName, math.floor(Config.FRIENDS.perFriend * 100)))
+		end
+		pushState(other)
+	end
+	if friendCount(player) > 0 then
+		task.delay(4, toast, player, ("%d friend(s) here: +%d%% Stardust!"):format(friendCount(player), math.floor((Economy.friendMult(Config, friendCount(player)) - 1) * 100 + 0.5)))
+	end
+
+	-- First session: a guaranteed, unmissable welcome comet a few seconds in,
+	-- carrying a Driftwing (5x their starting Glimmer). The first reward lands
+	-- inside the first minute and is a real one.
+	if firstSession then
+		task.delay(3, dropCometsFor, player, 1, "driftwing")
+	end
+	pushState(player)
+end
+
+local function onPlayerRemoving(player: Player)
+	local session = sessions[player]
+	if session and session.plot then
+		WorldService.release(session.plot)
+	end
+	sessions[player] = nil
+	for other in friendsHere[player] or {} do
+		if friendsHere[other] then
+			friendsHere[other][player] = nil
+			pushState(other)
+		end
+	end
+	friendsHere[player] = nil
+end
+
+function GameService.start()
+	remotes.Parent = ReplicatedStorage
+	PurchaseService.setGrantHandlers(grantHandlers, pushState)
+
+	Players.PlayerAdded:Connect(onPlayerAdded)
+	Players.PlayerRemoving:Connect(onPlayerRemoving)
+	for _, player in Players:GetPlayers() do
+		task.spawn(onPlayerAdded, player)
+	end
+
+	-- Income tick: once a second for everyone.
+	task.spawn(function()
+		while true do
+			task.wait(1)
+			for player, session in sessions do
+				Economy.add(session.profile, income(player, session.profile))
+				pushState(player)
+			end
+		end
+	end)
+
+	-- Comets: one per claimed plot every interval.
+	task.spawn(function()
+		while true do
+			task.wait(Config.COMET.intervalSeconds)
+			for player in sessions do
+				task.spawn(dropCometsFor, player, 1)
+			end
+		end
+	end)
+end
+
+return GameService

@@ -1,0 +1,258 @@
+{
+  "genre": "Simulation",
+  "loopBasis": "Tycoon",
+  "why": {
+    "opportunityScore": 65,
+    "components": {
+      "earningPresence": 1,
+      "newcomerShare": 0.63,
+      "efficiency": 0,
+      "openness": 0.55
+    },
+    "earnersOnChart": 30,
+    "bestEarningRank": 2,
+    "newcomerShare": 0.63,
+    "newcomerExamples": [
+      {
+        "name": "Steal An Egg",
+        "earningRank": 2,
+        "ageDays": 128
+      },
+      {
+        "name": "Throw Food For Animals",
+        "earningRank": 7,
+        "ageDays": 73
+      },
+      {
+        "name": "BloxNG [CRASH PHYSICS] 💥",
+        "earningRank": 29,
+        "ageDays": 49
+      }
+    ]
+  },
+  "studiedGames": [
+    "Steal An Egg",
+    "Throw Food For Animals",
+    "Sol's RNG x Ado",
+    "Steal a Brainrot",
+    "Fisch 🦃 [FISCHGIVING]"
+  ],
+  "coreLoop": [
+    "Claim a plot",
+    "Buy droppers/generators that produce currency over time",
+    "Spend currency on upgrades and new floors",
+    "Rebirth to reset for a permanent multiplier"
+  ],
+  "systems": [
+    "plot ownership",
+    "droppers + conveyors",
+    "upgrade tree",
+    "rebirth multiplier",
+    "offline earnings",
+    "DataStore save/load with session locking",
+    "leaderstats",
+    "shop UI wired to MarketplaceService",
+    "receipt processing (ProcessReceipt) that is idempotent",
+    "daily reward / login streak",
+    "analytics events"
+  ],
+  "store": {
+    "gamePasses": [
+      {
+        "pattern": "content_unlock",
+        "label": "Content unlock (vehicles, homes, characters, DLC)",
+        "adoption": 0.97,
+        "marketMedianPrice": 256,
+        "suggestedPrice": 249
+      },
+      {
+        "pattern": "cosmetic",
+        "label": "Cosmetic (skin, trail, aura, outfit, sound)",
+        "adoption": 0.97,
+        "marketMedianPrice": 137,
+        "suggestedPrice": 139
+      },
+      {
+        "pattern": "multiplier",
+        "label": "Currency/XP multiplier (2x, 3x…)",
+        "adoption": 0.93,
+        "marketMedianPrice": 237,
+        "suggestedPrice": 249
+      },
+      {
+        "pattern": "paid_random",
+        "label": "Paid random item (egg, crate, spin, roll)",
+        "adoption": 0.8,
+        "marketMedianPrice": 287,
+        "suggestedPrice": 299
+      },
+      {
+        "pattern": "skip",
+        "label": "Skip / instant / revive",
+        "adoption": 0.77,
+        "marketMedianPrice": 99,
+        "suggestedPrice": 99
+      },
+      {
+        "pattern": "vip",
+        "label": "VIP / premium tier",
+        "adoption": 0.73,
+        "marketMedianPrice": 272,
+        "suggestedPrice": 249
+      },
+      {
+        "pattern": "capacity",
+        "label": "Extra slots / storage / backpack",
+        "adoption": 0.73,
+        "marketMedianPrice": 299,
+        "suggestedPrice": 299
+      },
+      {
+        "pattern": "speed",
+        "label": "Speed / movement",
+        "adoption": 0.73,
+        "marketMedianPrice": 194,
+        "suggestedPrice": 189
+      }
+    ],
+    "developerProducts": [
+      {
+        "pattern": "multiplier",
+        "label": "Currency/XP multiplier (2x, 3x…)",
+        "adoption": 0.93,
+        "marketMedianPrice": 194,
+        "suggestedPrice": 189
+      },
+      {
+        "pattern": "currency_pack",
+        "label": "Currency / quantity pack",
+        "adoption": 0.87,
+        "marketMedianPrice": 364,
+        "suggestedPrice": 349
+      },
+      {
+        "pattern": "paid_random",
+        "label": "Paid random item (egg, crate, spin, roll)",
+        "adoption": 0.8,
+        "marketMedianPrice": 249,
+        "suggestedPrice": 249
+      },
+      {
+        "pattern": "skip",
+        "label": "Skip / instant / revive",
+        "adoption": 0.77,
+        "marketMedianPrice": 95,
+        "suggestedPrice": 99
+      },
+      {
+        "pattern": "luck",
+        "label": "Luck boost",
+        "adoption": 0.53,
+        "marketMedianPrice": 270,
+        "suggestedPrice": 249
+      },
+      {
+        "pattern": "server",
+        "label": "Server-wide boost / private server perk",
+        "adoption": 0.5,
+        "marketMedianPrice": 200,
+        "suggestedPrice": 199
+      }
+    ],
+    "currencyLadder": [
+      69,
+      179,
+      349,
+      899,
+      1799
+    ],
+    "note": "Prices are the median the genre's top earners charge for the same kind of item, rounded to a store price. They are a starting point for A/B testing, not a forecast."
+  },
+  "liveOps": {
+    "updateEveryDays": 3,
+    "basis": "Median top earner in this genre last published 0 days before the scan (Roblox's \"updated\" stamp moves on every publish, so this is a floor on cadence, not a content-update count)."
+  },
+  "compliance": [
+    "Paid random items (eggs, crates, spins) MUST show the odds of every reward before purchase (Roblox paid random items policy).",
+    "Check PolicyService:GetPolicyInfoForPlayerAsync().ArePaidRandomItemsRestricted per player and disable Robux-for-chance purchases where it is true.",
+    "Complete the Experience Guidelines questionnaire honestly so the maturity label matches the content.",
+    "No off-platform payment links or off-platform trading; all purchases go through MarketplaceService.",
+    "Every purchase grants exactly what its name and description say; no hidden timers or bait pricing."
+  ],
+  "identity": {
+    "name": "Comet Catchers",
+    "theme": "Floating sky-island observatories. Catch falling comets for Stardust; some carry Starlings, star-creatures that sit on your pedestals and earn while you play.",
+    "description": "Claim a sky-island observatory and catch the comets that crash onto it. Collect Starlings, place your best on glowing pedestals, upgrade your observatory and go Supernova for a permanent boost. Can you find a Mythic Celestoad?"
+  },
+  "namedContent": [
+    {
+      "name": "Glimmer"
+    },
+    {
+      "name": "Driftwing"
+    },
+    {
+      "name": "Nebulynx"
+    },
+    {
+      "name": "Auroraptor"
+    },
+    {
+      "name": "Quasarkoi"
+    },
+    {
+      "name": "Celestoad"
+    },
+    {
+      "name": "Stardust"
+    },
+    {
+      "name": "Dusk Capsule"
+    },
+    {
+      "name": "Twilight Capsule"
+    },
+    {
+      "name": "Eclipse Capsule"
+    },
+    {
+      "name": "Comet Core Capsule"
+    },
+    {
+      "name": "Lucky Telescope"
+    },
+    {
+      "name": "Comet Magnet"
+    },
+    {
+      "name": "Aurora Trail"
+    },
+    {
+      "name": "Supernova"
+    }
+  ],
+  "assets": [
+    {
+      "name": "World geometry (islands, hub, bridges, pedestals, observatory)",
+      "path": "src/server/WorldService.luau",
+      "source": "original",
+      "note": "Built at runtime from Roblox Part primitives and built-in materials"
+    },
+    {
+      "name": "Starling and comet visuals",
+      "path": "src/server/WorldService.luau",
+      "source": "original",
+      "note": "Neon Ball parts, Fire effect"
+    },
+    {
+      "name": "UI",
+      "path": "src/client/init.client.luau",
+      "source": "original",
+      "note": "Frames/TextLabels built in code; Gotham font is a Roblox built-in"
+    }
+  ],
+  "build": {
+    "project": "roblox/games/comet-catchers",
+    "place": "default.project.json"
+  }
+}

@@ -36,3 +36,7 @@ __pycache__/
 # Roblox market scans: snapshots, reports and blueprints are committed by the
 # scheduled workflow to the automation/roblox-market branch, not main.
 roblox/output/
+
+# Roblox place files built by Rojo
+*.rbxl
+*.rbxlx

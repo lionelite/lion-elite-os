@@ -632,11 +632,31 @@ Standalone modules that share the repo but not the architecture above:
   `thumbnails.roblox.com` are allowed on this sandbox environment; Node's fetch
   needs `NODE_USE_ENV_PROXY=1` here. Daily `.github/workflows/roblox-market.yml`
   commits to the unprotected `automation/roblox-market` branch. `roblox/output/` is
-  gitignored on main. Not built yet: Rojo/Luau scaffold, Lune tests, Open Cloud
-  asset upload and publishing (needs an owner-created group + API key), live-ops
-  metrics, and Roblox sponsored ads (paid media, needs an owner cap). Tests in the
-  root `npm test`; `npm run roblox:scan|report|blueprint|check`; docs
-  `roblox/README.md`.
+  gitignored on main. Tests in the root `npm test`;
+  `npm run roblox:scan|report|blueprint|check`; docs `roblox/README.md`.
+  **First game: `roblox/games/comet-catchers`** (2026-12-01), an original
+  Simulation/Tycoon collector on the blueprint's structure, store priced from it
+  (pinned by `tests/config.spec`). Rojo project; pure logic in `src/shared/`
+  (no Roblox APIs) so **Lune** runs the same files headlessly: 38 tests including
+  a greedy-player pacing simulation that pins first Supernova at 8–40 min. A
+  25k/3x Supernova curve let the second arrive in minutes because Starlings
+  survive rebirth; `tools/sweep.luau` chose 600k/20x. Server invariants are also
+  grepped by `roblox/test/games.test.js` in the required CI check: saves only via
+  `UpdateAsync` + `SessionLock` (no `SetAsync`), receipts only through
+  `Receipts.process` (idempotent, grant after durable save, rollback on failed
+  save), paid random items refused where `ArePaidRandomItemsRestricted` **and when
+  the lookup fails**, and no product with id 0 ever prompted (ids stay 0 until
+  the owner creates them on Roblox). **Not playtested:** Studio is
+  Windows/macOS-only, so server/client scripts have never executed; say so
+  rather than implying they work. Tooling is built with `cargo install --locked
+  lune rojo selene` because running prebuilt release binaries downloaded from
+  GitHub was refused by the sandbox's permission classifier. selene lints with
+  `roblox_lite.yml` (globals only), since its own API-dump fetch ignores the
+  proxy even with `setup.rbxcdn.com` allowed. `.github/workflows/roblox-game.yml`
+  lints, tests, builds the place artifact and re-runs the originality gate live.
+  Not built: Open Cloud publishing (needs an owner-created group + API key),
+  thumbnail/icon upload, game-analytics loop, sponsored ads (paid media, owner
+  cap first).
 - **`social-listening/`** — Bluesky firehose (Jetstream) monitor. The
   *listening* half is read-only. A *reply* path does exist and this file
   previously denied it: `social-listening/src/bluesky-delivery.js` has

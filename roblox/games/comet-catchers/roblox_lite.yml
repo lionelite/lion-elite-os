@@ -1,0 +1,34 @@
+# Roblox engine globals for selene, used instead of `std = "roblox"`: the full
+# Roblox std is generated from an API dump selene downloads itself, and its
+# HTTP client cannot reach it through the dev sandbox proxy. This catches
+# undefined/misspelled globals and Luau mistakes, not engine-member misuse.
+base: luau
+name: roblox_lite
+globals:
+  game: { any: true }
+  workspace: { any: true }
+  script: { any: true }
+  plugin: { any: true }
+  shared: { any: true }
+  Enum: { any: true }
+  Instance: { any: true }
+  Vector2: { any: true }
+  Vector3: { any: true }
+  CFrame: { any: true }
+  Color3: { any: true }
+  UDim: { any: true }
+  UDim2: { any: true }
+  TweenInfo: { any: true }
+  Random: { any: true }
+  NumberSequence: { any: true }
+  ColorSequence: { any: true }
+  NumberRange: { any: true }
+  Ray: { any: true }
+  RaycastParams: { any: true }
+  OverlapParams: { any: true }
+  DateTime: { any: true }
+  task: { any: true }
+  warn: { args: [ { type: "..." } ] }
+  tick: { args: [] }
+  time: { args: [] }
+  typeof: { args: [ { type: any } ] }

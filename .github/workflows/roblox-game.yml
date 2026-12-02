@@ -1,0 +1,88 @@
+name: Roblox Game Build
+
+# Builds and tests the Roblox games under roblox/games/ on every change:
+#   1. Lune runs the headless test suite against the exact modules the game
+#      ships with (economy, capsule odds, receipts, session lock, pacing sim).
+#   2. Rojo assembles the place file, uploaded as a build artifact.
+#   3. A live market scan re-runs the originality gate, so a game whose
+#      identity drifts toward a top earner's is caught the day it happens.
+#
+# Never publishes. Publishing needs an owner-created Roblox group and an Open
+# Cloud API key, and is a separate, deliberate step.
+on:
+  push:
+    paths:
+      - 'roblox/games/**'
+      - 'roblox/src/**'
+      - '.github/workflows/roblox-game.yml'
+  pull_request:
+    paths:
+      - 'roblox/games/**'
+      - 'roblox/src/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The versions built and verified in development (cargo install --locked).
+  LUNE_VERSION: '0.11.2'
+  ROJO_VERSION: '7.7.1'
+  SELENE_VERSION: '0.33.0'
+
+jobs:
+  comet-catchers:
+    name: Comet Catchers
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: roblox/games/comet-catchers
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Roblox tooling
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.roblox-tools
+          key: roblox-tools-lune-${{ env.LUNE_VERSION }}-rojo-${{ env.ROJO_VERSION }}-selene-${{ env.SELENE_VERSION }}
+
+      - name: Build Lune, Rojo and selene from crates.io
+        if: steps.tools.outputs.cache-hit != 'true'
+        working-directory: .
+        run: |
+          cargo install --locked --root ~/.roblox-tools lune --version "$LUNE_VERSION"
+          cargo install --locked --root ~/.roblox-tools rojo --version "$ROJO_VERSION"
+          cargo install --locked --root ~/.roblox-tools selene --version "$SELENE_VERSION"
+
+      - name: Add tools to PATH
+        working-directory: .
+        run: echo "$HOME/.roblox-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Lint (selene)
+        run: selene src tests tools
+
+      - name: Headless tests (Lune)
+        run: lune run tests/run
+
+      - name: Build place file (Rojo)
+        run: rojo build default.project.json -o CometCatchers.rbxlx
+
+      - name: Upload place file
+        uses: actions/upload-artifact@v4
+        with:
+          name: CometCatchers-${{ github.sha }}
+          path: roblox/games/comet-catchers/CometCatchers.rbxlx
+          retention-days: 30
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Originality gate against today's top earners
+        working-directory: .
+        run: |
+          node scripts/roblox-market.js scan --top 100 --blueprints 0
+          node scripts/roblox-market.js check roblox/games/comet-catchers/blueprint.json
