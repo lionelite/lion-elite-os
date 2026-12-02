@@ -1043,6 +1043,7 @@ async function pollTelegram(cfg: any) {
 // Daily revenue report (Telegram, 9 pm New York; POST /summary sends one now). "Today" is the New York
 // calendar day. Paper and real money are always reported separately: a paper result is evidence, not
 // revenue, and the report must never let one be read as the other.
+const pl = (n: number) => `${n < 0 ? "-" : "+"}$${Math.abs(n).toFixed(2)}`;
 async function dailySummary(cfg: any, force = false) {
   const nyNow = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
   const date = `${nyNow.getFullYear()}-${String(nyNow.getMonth() + 1).padStart(2, "0")}-${String(nyNow.getDate()).padStart(2, "0")}`;
@@ -1068,13 +1069,13 @@ async function dailySummary(cfg: any, force = false) {
   const stratLine = (k: string, name: string) => {
     const t = today.filter((c: any) => (strat.get(c.wallet) ?? "research") === k);
     const tot = (closed ?? []).filter((c: any) => (strat.get(c.wallet) ?? "research") === k);
-    return `<b>${name}</b>: today ${t.length} trades ${usd(sum(t))} (avg ${pct(t).toFixed(1)}%, ${t.filter((c: any) => Number(c.realized_usd) > 0).length} wins) · since reset ${tot.length} trades ${usd(sum(tot))}`;
+    return `<b>${name}</b>: today ${t.length} trades ${pl(sum(t))} (avg ${pct(t).toFixed(1)}%, ${t.filter((c: any) => Number(c.realized_usd) > 0).length} wins) · since reset ${tot.length} trades ${pl(sum(tot))}`;
   };
   const byTrader: Record<string, any[]> = {};
   for (const c of today) (byTrader[c.wallet] ??= []).push(c);
   const ranked = Object.entries(byTrader).map(([w, xs]) => ({ name: label.get(w) ?? w.slice(0, 6), n: xs.length, net: sum(xs) })).sort((a, b) => b.net - a.net);
   const traderLine = ranked.length
-    ? `Best: ${ranked.slice(0, 2).map((r) => `${esc(r.name)} ${usd(r.net)} (${r.n})`).join(", ")} · Worst: ${ranked.slice(-2).reverse().map((r) => `${esc(r.name)} ${usd(r.net)} (${r.n})`).join(", ")}`
+    ? `Best: ${ranked.slice(0, 2).map((r) => `${esc(r.name)} ${pl(r.net)} (${r.n})`).join(", ")} · Worst: ${ranked.slice(-2).reverse().map((r) => `${esc(r.name)} ${pl(r.net)} (${r.n})`).join(", ")}`
     : "No copies closed today.";
   const delays = (buys ?? []).map((b: any) => Number(b.delay_seconds)).filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
   const med = delays.length ? delays[Math.floor(delays.length / 2)] : null;
@@ -1092,8 +1093,8 @@ async function dailySummary(cfg: any, force = false) {
   const heliusOut = fb.exhausted && Date.parse(fb.until ?? "") > Date.now();
   const lines = [
     `📊 <b>Daily revenue report</b> — ${date}`,
-    `💵 <b>Real money</b>: ${kp && lc.enabled ? `today ${liveToday >= 0 ? "+" : ""}${liveToday.toFixed(3)} SOL${sol ? ` (${usd(liveToday * sol)})` : ""} · total realized ${fmt(await liveRealizedSol(), 3)} SOL · spent ${fmt(await liveSpentSol(), 2)}/${lc.total_cap_sol} SOL` : `none (live trading ${lc.enabled ? "on" : "off"}, wallet ${kp ? "connected" : "not connected"})`}`,
-    `🧪 <b>Paper</b> (simulated, real Jupiter prices): today ${usd(sum(today))} over ${today.length} closed copies`,
+    `💵 <b>Real money</b>: ${kp && lc.enabled ? `today ${liveToday >= 0 ? "+" : ""}${liveToday.toFixed(3)} SOL${sol ? ` (${pl(liveToday * sol)})` : ""} · total realized ${fmt(await liveRealizedSol(), 3)} SOL · spent ${fmt(await liveSpentSol(), 2)}/${lc.total_cap_sol} SOL` : `none (live trading ${lc.enabled ? "on" : "off"}, wallet ${kp ? "connected" : "not connected"})`}`,
+    `🧪 <b>Paper</b> (simulated, real Jupiter prices): today ${pl(sum(today))} over ${today.length} closed copies`,
     stratLine("research", "Research"),
     stratLine("top_daily", "Top daily"),
     traderLine,
@@ -1119,7 +1120,7 @@ async function rotateTopDaily(cfg: any) {
   const rows = parseKolscan(await res.text());
   const picks = pickTopDaily(rows, r);
   if (!picks.length) { await logEvent("top_daily", `Kolscan returned ${rows.length} rows, none passed the pick rules`, "warn"); return null; }
-  const { data: existing } = await db.from("sol_wallets").select("address,strategy,status,copy_live");
+  const { data: existing } = await db.from("sol_wallets").select("address,strategy,status,copy_live,stage");
   const byAddr = new Map((existing ?? []).map((w: any) => [w.address, w]));
   for (const p of picks) {
     const w: any = byAddr.get(p.address);
@@ -1134,7 +1135,10 @@ async function rotateTopDaily(cfg: any) {
     });
   }
   const keep = new Set(picks.map((p) => p.address));
-  const dropped = (existing ?? []).filter((w: any) => w.strategy === "top_daily" && w.status === "active" && !keep.has(w.address) && !w.copy_live);
+  // Traders who earned live trading on paper (eligible) or were approved (live) stay watched even if
+  // they drop off today's leaderboard: their record is what that decision rests on.
+  const dropped = (existing ?? []).filter((w: any) => w.strategy === "top_daily" && w.status === "active" && !keep.has(w.address)
+    && !w.copy_live && w.stage !== "eligible" && w.stage !== "live");
   for (const w of dropped) await db.from("sol_wallets").update({ status: "paused", last_error: `Dropped off the Kolscan daily top on ${day}` }).eq("address", w.address);
   stratCache = null;
   await setRow("top_daily", { date: day, picks: picks.map((p) => ({ rank: p.rank, name: p.name, address: p.address, profit_sol: p.profitSol, win_rate: Math.round(p.winRate * 100) })) });
