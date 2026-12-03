@@ -45,7 +45,6 @@ test('each status fails on missing evidence rather than defaulting to a pass', (
   const cases = [
     ['identity', prospect({ contact: { email: 'clinic@gmail.com' } })],
     ['identity', prospect({ contact: { email: 'info@otherdomain.com' } })],
-    ['eligibility', prospect({ business: { ...prospect().business, name: 'Main Street Medical', displayName: 'Main Street Medical', website: 'https://msm.example/', niche: 'clinic' }, contact: { email: 'office@msm.example' } })],
     ['eligibility', prospect({ stage: 'disqualified' })],
     ['source', prospect({ business: { ...prospect().business, sourceRef: undefined, website: 'https://other.example/' } })],
   ];
@@ -110,4 +109,18 @@ test('OpenStreetMap ids as discovery stores them (node/123) count as a directory
   }
   const bogus = qualifyClinicProspect(prospect({ business: { ...prospect().business, sourceRef: 'node/abc', website: 'https://other.example/' } }), clean, { now: NOW, env: approvedEnv });
   assert.equal(bogus.checks.source.passed, false);
+});
+
+test('a medium-tier clinic is eligible for automatic sends (owner decision 2026-12-03)', () => {
+  const p = prospect({ business: { ...prospect().business, name: 'Main Street Medical', displayName: 'Main Street Medical', website: 'https://msm.example/', niche: 'clinic' }, contact: { email: 'office@msm.example' } });
+  const q = qualifyClinicProspect(p, clean, { env: approvedEnv, now: NOW });
+  assert.equal(q.checks.eligibility.passed, true, q.checks.eligibility.evidence);
+  const v = validateProspect(q.view, q.policy, { now: NOW });
+  assert.equal(v.passed, true, `failed: ${v.failedChecks.join(', ')}`);
+});
+
+test('never-target clinics stay ineligible', () => {
+  const p = prospect({ business: { ...prospect().business, name: 'Sunrise Pediatric Clinic', displayName: 'Sunrise Pediatric Clinic', website: 'https://sunrise.example/', niche: 'clinic' }, contact: { email: 'info@sunrise.example' } });
+  const q = qualifyClinicProspect(p, clean, { env: approvedEnv, now: NOW });
+  assert.equal(q.checks.eligibility.passed, false);
 });
