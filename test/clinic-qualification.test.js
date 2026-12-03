@@ -45,7 +45,7 @@ test('each status fails on missing evidence rather than defaulting to a pass', (
   const cases = [
     ['identity', prospect({ contact: { email: 'clinic@gmail.com' } })],
     ['identity', prospect({ contact: { email: 'info@otherdomain.com' } })],
-    ['eligibility', prospect({ business: { ...prospect().business, name: 'Main Street Medical', displayName: 'Main Street Medical', website: 'https://msm.example/', niche: 'clinic' }, contact: { email: 'office@msm.example' } })],
+    ['eligibility', prospect({ business: { ...prospect().business, name: 'Community Pregnancy Clinic', displayName: 'Community Pregnancy Clinic', website: 'https://cpc.example/', niche: 'clinic' }, contact: { email: 'office@cpc.example' } })],
     ['eligibility', prospect({ stage: 'disqualified' })],
     ['source', prospect({ business: { ...prospect().business, sourceRef: undefined, website: 'https://other.example/' } })],
   ];
@@ -64,6 +64,15 @@ test('each status fails on missing evidence rather than defaulting to a pass', (
     assert.equal(q.checks[check].passed, false, `${check} should fail`);
     assert.equal(validateProspect(q.view, q.policy, { now: NOW }).passed, false, `${check} must also fail validation`);
   }
+});
+
+test('a medium-tier clinic is eligible now that only excluded practices are blocked (owner, Dec 3)', () => {
+  const p = prospect({ business: { ...prospect().business, name: 'Main Street Medical', displayName: 'Main Street Medical', website: 'https://msm.example/', niche: 'clinic' }, contact: { email: 'office@msm.example' } });
+  const q = qualifyClinicProspect(p, clean, { env: approvedEnv, now: NOW });
+  assert.equal(q.checks.eligibility.passed, true);
+  const blocked = qualifyClinicProspect(p, { ...clean, suppression: { address: 'office@msm.example', reason: 'opt_out' } }, { env: approvedEnv, now: NOW });
+  assert.equal(blocked.checks.suppression.passed, false, 'an unsubscribed clinic stays blocked');
+  assert.equal(blocked.qualified, false);
 });
 
 test('a stale contact fails the engine\'s 30-day freshness check', () => {
