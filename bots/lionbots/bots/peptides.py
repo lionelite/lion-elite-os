@@ -35,7 +35,8 @@ class ResearchPeptideBot(Bot):
         term = task.payload.get("term") or task.payload.get("request")
         if not term:
             return failed("payload.term is required")
-        return done({"term": term, "articles": sources.pubmed_search(term, int(task.payload.get("max", 10)))})
+        return done({"term": term, "articles": sources.pubmed_search(term, int(task.payload.get("max", 10)),
+                                                                     sort=task.payload.get("sort", "relevance"))})
 
     @skill("research_peptides.copy_check")
     def copy_check(self, task):

@@ -16,7 +16,7 @@ on:
       job:
         description: 'Which bot to run'
         type: choice
-        options: [copytrade, clinic-health]
+        options: [copytrade, clinic-health, autopilot-preview]
         default: copytrade
   schedule:
     - cron: '41 13-20 * * 1-5'   # clinic health, ~9 AM-4 PM New York
@@ -58,6 +58,35 @@ jobs:
           PY
           cat "$GITHUB_STEP_SUMMARY"
           python -c "import json,sys; r=json.load(open('/tmp/health.json')).get('result') or {}; sys.exit(1 if r.get('verdict')=='act' else 0)"
+
+  autopilot-preview:
+    # Runs every autopilot job once and shows the reports in the run summary.
+    # Publishes nothing (the daily publishing run is bot-autopilot.yml).
+    if: inputs.job == 'autopilot-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      SOCIAL_CONTENT_DIR: ${{ github.workspace }}/.social/content/generated
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund --ignore-scripts >/dev/null
+      - name: Today's social posts
+        run: |
+          D=$(TZ=America/New_York date +%F)
+          git fetch -q --depth=1 origin automation/social-content && mkdir -p .social && git --work-tree=.social checkout FETCH_HEAD -- "content/generated/$D" 2>/dev/null || true
+          git reset -q
+      - name: Run every job once
+        run: |
+          cd bots
+          python -m lionbots --db /tmp/ap.db autopilot --all --out /tmp/ap
+          for f in /tmp/ap/README.md /tmp/ap/*.md; do echo; cat "$f" | head -c 6000; done >> "$GITHUB_STEP_SUMMARY"
 
   copytrade:
     if: github.event_name == 'schedule' && github.event.schedule == '7 */6 * * *' || inputs.job == 'copytrade'
