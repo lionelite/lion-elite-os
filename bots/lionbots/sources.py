@@ -43,14 +43,29 @@ def get_json(url: str, params: dict | None = None, timeout: int = 20, opener=Non
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
 
-def pubmed_search(term: str, retmax: int = 10, clinical_only: bool = False, opener=None) -> list[dict]:
+_last_eutils = [0.0]
+
+
+def _eutils_pause():
+    # NCBI allows 3 requests a second without an API key; a burst of
+    # back-to-back searches (the weekly autopilot runs seven) gets 429s.
+    import time
+    wait = 0.4 - (time.monotonic() - _last_eutils[0])
+    if wait > 0:
+        time.sleep(wait)
+    _last_eutils[0] = time.monotonic()
+
+
+def pubmed_search(term: str, retmax: int = 10, clinical_only: bool = False, opener=None, sort: str = "relevance") -> list[dict]:
     if clinical_only:
         term = f"({term}) AND (clinical trial[pt] OR randomized controlled trial[pt] OR meta-analysis[pt])"
+    _eutils_pause()
     ids = get_json(f"{EUTILS}/esearch.fcgi", {"db": "pubmed", "term": term, "retmode": "json",
-                                               "retmax": retmax, "sort": "relevance"}, opener=opener)
+                                               "retmax": retmax, "sort": sort}, opener=opener)
     pmids = ids.get("esearchresult", {}).get("idlist", [])
     if not pmids:
         return []
+    _eutils_pause()
     summary = get_json(f"{EUTILS}/esummary.fcgi", {"db": "pubmed", "id": ",".join(pmids), "retmode": "json"},
                        opener=opener).get("result", {})
     out = []
