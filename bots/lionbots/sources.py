@@ -199,6 +199,7 @@ def solana_rpc(method: str, params: list, *, url: str | None = None, opener=None
 
 
 DEX_TOKENS = "https://api.dexscreener.com/tokens/v1/solana/"
+DEX_BOOSTS_TOP = "https://api.dexscreener.com/token-boosts/top/v1"
 
 
 def dex_token_prices(mints: list[str], opener=None) -> dict[str, dict]:

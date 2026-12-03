@@ -7,7 +7,7 @@ funnel API does (a published funnel needs a real scheduling page, etc.).
 from __future__ import annotations
 
 from .. import llm, node_bridge
-from ..bot import Bot, done, failed, skill
+from ..bot import Bot, blocked, done, failed, skill
 
 MODULE = "lib/platform/vsl-funnel.js"
 
@@ -44,6 +44,24 @@ class BuildPipelineBot(Bot):
             return failed("payload.events must be a list")
         res = node_bridge.call(MODULE, "funnelReport", events)
         return done(res["value"]) if res["ok"] else failed(res["error"])
+
+    @skill("buildpipeline.weekly_report")
+    def weekly_report(self, task):
+        """payload: days (default 7). Reads funnel events from Supabase (GET only) and reports conversion."""
+        import os
+        from datetime import datetime, timedelta, timezone
+        from .. import sources
+        env = self.context.get("env") or os.environ
+        if not env.get("SUPABASE_URL") or not env.get("SUPABASE_SERVICE_ROLE_KEY"):
+            return blocked("Supabase read credentials are not set", gate="SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY")
+        since = (datetime.now(timezone.utc) - timedelta(days=int(task.payload.get("days", 7)))).isoformat(timespec="seconds")
+        rows = sources.supabase_get("gtm_funnel_events", {"select": "event_type,session_id", "occurred_at": f"gte.{since}",
+                                                          "limit": "10000"}, env=env, opener=self.context.get("opener"))
+        events = [{"type": r.get("event_type"), "sessionId": r.get("session_id")} for r in rows or []]
+        if not events:
+            return done({"events": 0, "note": f"No funnel events since {since[:10]}: the funnel had no tracked traffic."})
+        res = node_bridge.call(MODULE, "funnelReport", events)
+        return done({"events": len(events), "since": since[:10], **(res["value"] if res["ok"] else {"error": res["error"]})})
 
     @skill("buildpipeline.funnel_copy")
     def funnel_copy(self, task):

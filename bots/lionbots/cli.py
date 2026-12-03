@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--queue-only", action="store_true")
     sub.add_parser("run")
     sv = sub.add_parser("serve"); sv.add_argument("--workers", type=int, default=4); sv.add_argument("--poll", type=float, default=2.0)
+    apl = sub.add_parser("autopilot"); apl.add_argument("--date"); apl.add_argument("--out"); apl.add_argument("--all", action="store_true")
     lp = sub.add_parser("loop"); lp.add_argument("skill"); lp.add_argument("payload", nargs="?", default="{}")
     lp.add_argument("--every", type=float, default=30.0, help="seconds between runs")
     lp.add_argument("--minutes", type=float, default=60.0, help="stop after this many minutes")
@@ -91,6 +92,14 @@ def main(argv: list[str] | None = None) -> int:
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
         runner.serve(community, workers=args.workers, poll_seconds=args.poll, stop=stop)
+        return 0
+
+    if args.cmd == "autopilot":
+        from datetime import date as _date
+        from . import autopilot
+        res = autopilot.run_day(community, _date.fromisoformat(args.date) if args.date else None,
+                                args.out, run_all=args.all)
+        print(json.dumps(res, indent=1))
         return 0
 
     if args.cmd == "loop":

@@ -1,0 +1,98 @@
+name: Bot autopilot
+
+# Runs the whole bot team on its schedule (bots/autopilot.json) and saves each
+# day's reports to the unprotected `automation/bot-reports` branch, under
+# reports/<date>/, with the latest digest at the branch root. Same
+# branch-protection lesson as the daily agent: never pushes to main.
+# Nothing here sends, posts or trades. GitHub drops scheduled runs, so there
+# are two slots; the second skips itself if the first already wrote today.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Run even if today already has reports'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '41 11 * * *'   # ~6:41 AM New York (EST)
+    - cron: '17 15 * * *'   # backup slot
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot-autopilot
+  cancel-in-progress: false
+
+jobs:
+  autopilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      SOLANA_RPC_URL: ${{ secrets.SOLANA_RPC_URL }}
+      COPYTRADE_STATE: ${{ github.workspace }}/.copytrade/copytrade.json
+      SOCIAL_CONTENT_DIR: ${{ github.workspace }}/.social/content/generated
+    steps:
+      - uses: actions/checkout@v4
+      - name: Today (New York) and whether it already ran
+        id: day
+        run: |
+          D=$(TZ=America/New_York date +%F)
+          echo "date=$D" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code origin automation/bot-reports >/dev/null 2>&1; then
+            git fetch -q --depth=1 origin automation/bot-reports
+            if git cat-file -e "FETCH_HEAD:reports/$D/README.md" 2>/dev/null && [ "${{ inputs.force }}" != "true" ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"; echo "Reports for $D already exist."
+            fi
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.day.outputs.skip != 'true'
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        if: steps.day.outputs.skip != 'true'
+        with: { node-version: '22' }
+      - name: Install
+        if: steps.day.outputs.skip != 'true'
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts >/dev/null
+          pip install -q -r bots/requirements.txt || true
+      - name: Today's social posts (for the compliance check)
+        if: steps.day.outputs.skip != 'true'
+        run: |
+          if git ls-remote --exit-code origin automation/social-content >/dev/null 2>&1; then
+            git fetch -q --depth=1 origin automation/social-content
+            mkdir -p .social && git --work-tree=.social checkout FETCH_HEAD -- "content/generated/${{ steps.day.outputs.date }}" 2>/dev/null || echo "no social content today"
+            git reset -q
+          fi
+      - name: Copy-trade paper ledger (read-only)
+        if: steps.day.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .copytrade
+          key: copytrade-ledger-none
+          restore-keys: copytrade-ledger-
+      - name: Run autopilot
+        if: steps.day.outputs.skip != 'true'
+        run: |
+          cd bots
+          python -m lionbots --db /tmp/autopilot.db autopilot --date "${{ steps.day.outputs.date }}" --out "/tmp/reports/${{ steps.day.outputs.date }}"
+          cat "/tmp/reports/${{ steps.day.outputs.date }}/README.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save reports to automation/bot-reports
+        if: steps.day.outputs.skip != 'true'
+        run: |
+          D="${{ steps.day.outputs.date }}"
+          git config user.name "lion-elite-bots"
+          git config user.email "bots@users.noreply.github.com"
+          rm -rf /tmp/pub && mkdir /tmp/pub && cd /tmp/pub && git init -q
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code origin automation/bot-reports >/dev/null 2>&1; then
+            git fetch -q --depth=1 origin automation/bot-reports && git checkout -q -b automation/bot-reports FETCH_HEAD
+          else
+            git checkout -q --orphan automation/bot-reports
+          fi
+          mkdir -p "reports/$D" && cp -r /tmp/reports/$D/. "reports/$D/"
+          { echo "# Bot reports"; echo; echo "Latest: [$D](reports/$D/README.md)"; echo; sed '1d' "reports/$D/README.md" | sed "s#](\([a-z0-9-]*\.md\))#](reports/$D/\1)#g"; } > README.md
+          git add -A && git -c user.name=lion-elite-bots -c user.email=bots@users.noreply.github.com commit -q -m "Bot reports $D" && git push -q origin automation/bot-reports

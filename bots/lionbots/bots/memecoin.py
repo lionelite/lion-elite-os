@@ -74,6 +74,31 @@ class MemeCoinBot(Bot):
                      "note": "Holder concentration, mint/freeze authority, LP lock and honeypot status are not in "
                              "DexScreener data; check them (e.g. RugCheck, a block explorer) and pass them to memecoin.screen."})
 
+    @skill("memecoin.scan")
+    def scan(self, task):
+        """payload: max (default 15), min_liquidity_usd (default 25000). Today's most-promoted Solana tokens, screened."""
+        p = task.payload
+        top = sources.get_json(sources.DEX_BOOSTS_TOP, opener=self.context.get("opener")) or []
+        mints = [t.get("tokenAddress") for t in top if t.get("chainId") == "solana" and t.get("tokenAddress")]
+        mints = list(dict.fromkeys(mints))[: int(p.get("max", 15))]
+        floor = float(p.get("min_liquidity_usd", 25_000))
+        rows = []
+        for mint in mints:
+            pairs = sources.dex_search(mint, opener=self.context.get("opener"))
+            if not pairs:
+                continue
+            best = pairs[0]
+            facts = {k: best.get(k) for k in ("liquidity_usd", "market_cap_usd", "age_hours")}
+            verdict = screen(facts)
+            rows.append({"symbol": best.get("symbol"), "token_address": mint, "url": best.get("url"),
+                         "liquidity_usd": best.get("liquidity_usd"), "market_cap_usd": best.get("market_cap_usd"),
+                         "volume_24h_usd": best.get("volume_24h_usd"), "age_hours": best.get("age_hours"),
+                         "verdict": verdict.get("verdict"), "flags": verdict["hard_flags"] + verdict["soft_flags"]})
+        watch = [r for r in rows if r["verdict"] != "avoid" and (r["liquidity_usd"] or 0) >= floor]
+        return done({"scanned": len(rows), "watchlist": watch, "avoid": [r for r in rows if r not in watch],
+                     "note": "Promoted tokens are paid placements, not endorsements. Watchlist = survived the partial "
+                             "screen only; holder concentration, mint authority and LP lock still need checking. Never a buy signal."})
+
     @skill("memecoin.screen")
     def screen_skill(self, task):
         """payload: facts {liquidity_usd, market_cap_usd, top10_holder_pct, lp_locked, mint_authority_revoked, ...}."""
