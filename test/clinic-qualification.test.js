@@ -75,6 +75,15 @@ test('a medium-tier clinic is eligible now that only excluded practices are bloc
   assert.equal(blocked.qualified, false);
 });
 
+test('a medium-tier clinic clears the score floor and qualifies (owner, Dec 6)', () => {
+  const p = prospect({ business: { ...prospect().business, name: 'Main Street Medical', displayName: 'Main Street Medical', website: 'https://msm.example/', niche: 'clinic' }, contact: { email: 'office@msm.example' } });
+  const q = qualifyClinicProspect(p, clean, { env: approvedEnv, now: NOW });
+  assert.equal(q.tier, 'medium');
+  assert.ok(!validateProspect(q.view, q.policy, { now: NOW }).failedChecks.includes('qualification_threshold'),
+    `score ${q.view.qualificationScore.percentage} should clear the clinic score floor`);
+  assert.equal(q.qualified, true);
+});
+
 test('a stale contact fails the engine\'s 30-day freshness check', () => {
   const q = qualifyClinicProspect(prospect({ createdAt: '2026-09-01T00:00:00Z' }), clean, { env: approvedEnv, now: NOW });
   assert.ok(validateProspect(q.view, q.policy, { now: NOW }).failedChecks.includes('data_freshness'));
