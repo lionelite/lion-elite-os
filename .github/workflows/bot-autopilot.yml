@@ -13,12 +13,19 @@ on:
         description: 'Run even if today already has reports'
         type: boolean
         default: false
+  # Start as soon as the day's social posts exist. GitHub fires scheduled
+  # runs hours late (the 6:41 AM slot ran at ~2:30 PM, before the posts were
+  # generated, so the compliance check skipped every day). workflow_run fires
+  # within minutes of Daily Social Content finishing.
+  workflow_run:
+    workflows: ["Daily Social Content"]
+    types: [completed]
   schedule:
-    - cron: '41 11 * * *'   # ~6:41 AM New York (EST)
-    - cron: '17 15 * * *'   # backup slot
+    - cron: '17 15 * * *'   # backup if the social workflow never runs
 
 permissions:
   contents: write
+  issues: write   # the daily summary is posted to one 'Daily bot report' issue so GitHub notifies the owner
 
 concurrency:
   group: bot-autopilot
@@ -96,3 +103,17 @@ jobs:
           mkdir -p "reports/$D" && cp -r /tmp/reports/$D/. "reports/$D/"
           { echo "# Bot reports"; echo; echo "Latest: [$D](reports/$D/README.md)"; echo; sed '1d' "reports/$D/README.md" | sed "s#](\([a-z0-9-]*\.md\))#](reports/$D/\1)#g"; } > README.md
           git add -A && git -c user.name=lion-elite-bots -c user.email=bots@users.noreply.github.com commit -q -m "Bot reports $D" && git push -q origin automation/bot-reports
+      - name: Post today's summary to the Daily bot report issue
+        if: steps.day.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          D="${{ steps.day.outputs.date }}"
+          N=$(gh issue list --repo "${{ github.repository }}" --label bot-report --state open --json number --jq '.[0].number')
+          if [ -z "$N" ]; then
+            gh label create bot-report --repo "${{ github.repository }}" --color 0E8A16 --description "Daily bot autopilot summary" 2>/dev/null || true
+            N=$(gh issue create --repo "${{ github.repository }}" --label bot-report --title "Daily bot report" \
+                  --body "Each day's bot autopilot summary is posted here as a comment. Full reports: the automation/bot-reports branch." | grep -o '[0-9]*$')
+          fi
+          { sed "s#](\([a-z0-9-]*\.md\))#](https://github.com/${{ github.repository }}/blob/automation/bot-reports/reports/$D/\1)#g" "/tmp/reports/$D/README.md"; } > /tmp/comment.md
+          gh issue comment "$N" --repo "${{ github.repository }}" --body-file /tmp/comment.md

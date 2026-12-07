@@ -57,7 +57,8 @@ class RunDay(unittest.TestCase):
             self.assertEqual(status["plan"], "waiting")
             self.assertEqual(res["jobs"][1]["runs"], 1)  # one caption checked
             digest = (Path(d) / "out" / "README.md").read_text()
-            self.assertIn("| [plan](plan.md) | shapewear | waiting | 0 |", digest)
+            self.assertIn("| [plan](plan.md) | waiting | Waiting on you: price. |", digest)
+            self.assertIn("1 posts checked", digest)
             self.assertIn("Waiting for owner inputs", (Path(d) / "out" / "plan.md").read_text())
 
 
