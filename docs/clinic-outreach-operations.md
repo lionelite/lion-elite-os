@@ -59,6 +59,7 @@ request carrying the same key → `sent` + `provider_message_id`, or `failed`
 | `OUTREACH_SEND_WINDOW` (`09:00-15:00`) | New York sending window |
 | `OUTREACH_RUN_BUDGET_MINUTES` | length of one run; ≈9 with the 10-minute scheduler |
 | `OUTREACH_APPROVED_MESSAGE_VERSIONS` | owner-approved template versions |
+| `CLINIC_SITE_EVIDENCE_TIERING` (off) | owner switch: let a generically named clinic qualify when its own website lists 2+ services incl. hormone/weight loss/peptides/IV/regenerative/longevity, or a target OSM speciality plus 1 site service (`lib/contacts/clinic-targeting.js` `clinicRelevanceWithEvidence`). Preview on 2026-12-01 data: +106 eligible. |
 | `OUTREACH_TEST_RECIPIENT` | where `?test=1` sends its single sample |
 | `OUTREACH_SECRET` (optional) | manual `x-outreach-secret`; the scheduler uses its own Vault secret |
 

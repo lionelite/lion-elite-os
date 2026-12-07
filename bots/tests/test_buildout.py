@@ -143,6 +143,12 @@ class Clinic(unittest.TestCase):
         self.assertEqual(t.result["verdict"], "watch")
         self.assertIn("40 of 150 clinic e-mails accepted today (New York day).", t.result["summary"])
 
+    def test_zero_qualified_is_starved_not_healthy(self):
+        out = clinic.explain_health({"status": "healthy", "reasons": [], "acceptedToday": 0, "dailySendCap": 150,
+                                     "lastLiveRun": {"qualified": 0, "sent": 0}})
+        self.assertEqual(out["status"], "starved")
+        self.assertEqual(out["verdict"], "act")
+
     def test_audit_needs_credentials(self):
         c = community([clinic.ClinicBot])
         c.bots["clinic"].context["env"] = {"X": "1"}

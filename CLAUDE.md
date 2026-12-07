@@ -990,6 +990,18 @@ notes), not live infrastructure — don't treat them as configuration.
   never marked failed. **A second sender exists in Base44** (BuildPipeline.online
   agent "Pipeline automation", Gmail), which needs an owner decision. Full record:
   `docs/clinic-outreach-operations.md`.
+- **Clinic supply ran dry (2026-12-01).** Sends fell from 147 (2026-11-23) to 0
+  (2026-11-30): discovery re-walked 50 tight metro boxes until it stored 0-11 a
+  day, and 664 discovered clinics with business e-mails sat at `medium` (name
+  says nothing) where only `high` sends unattended. Fixes: 37 more US metros in
+  `lib/discovery/discovery-run.js`; `clinicRelevanceWithEvidence()` excludes by
+  OSM `healthcare:speciality` (chiropractic, acupuncture, physio, massage, TCM,
+  abortion, ...; always on, only removes targets, and applies to follow-ups) and,
+  **only when the owner sets `CLINIC_SITE_EVIDENCE_TIERING=true` on Render**,
+  raises `medium` to `high` on the clinic's own site evidence
+  (`enrichment.siteSignals`, which the crawl already stored but nothing read).
+  Widening unattended sends is the owner's call, hence the switch. The `clinic`
+  bot now reports `starved` when the last live run qualified 0.
 - **Known dropped job, needs an owner decision:** the daily `staleData` cron
   enqueues `refresh-stale-prospect-data` to the `enrichment` queue, which no
   worker consumes — it has been piling up unprocessed every day. Either write the
