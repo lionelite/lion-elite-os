@@ -1,0 +1,2248 @@
+From 5dd12748b0ebbb63ef01a320970006705beb9a1e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 14:54:11 +0000
+Subject: [PATCH] Haebit: standalone women-first K-beauty site at /haebit
+
+- Own route segment (src/app/haebit) with its own layout, header, footer,
+  fonts, palette and metadata; no Lion Elite Wellness nav or products.
+- Home: hero, shop edit with quick add, why Korean skincare, AM/PM routine
+  builder, review/clip placeholder slots (no invented reviews), brand story,
+  email + SMS signup.
+- Product page: gallery, sticky mobile add-to-bag, plain-language sections,
+  accordions with cosmetic disclaimer, routine cross-sell, Product JSON-LD.
+- Prices come from lib/pricing.ts, which checkout already re-prices on the
+  server; nothing new trusts a browser price.
+- Shared checkout drawer re-skinned on Haebit routes only; research promos
+  hidden from skincare-only bags; begin_checkout tracked.
+- GA4 + TikTok pixel events (pixel loads only when its env var is set).
+- /api/haebit/subscribe -> Klaviyo; fails closed until a Haebit list id is
+  set; SMS only with a separate consent box.
+- /skincare/* 308-redirects to /haebit; HAEBIT_HOSTS lets a future domain
+  serve these pages at its root via middleware.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JriDQHToBq31gkrdRPxfyb
+---
+ next.config.ts                           |   9 ++
+ src/app/api/haebit/subscribe/route.ts    |  89 ++++++++++++
+ src/app/globals.css                      |   5 -
+ src/app/haebit/haebit.css                | 125 ++++++++++++++++
+ src/app/haebit/layout.tsx                |  58 ++++++++
+ src/app/haebit/page.tsx                  | 174 +++++++++++++++++++++++
+ src/app/haebit/products/[slug]/page.tsx  | 170 ++++++++++++++++++++++
+ src/app/haebit/terms/page.tsx            |  47 ++++++
+ src/app/sitemap.ts                       |   5 +-
+ src/app/skincare/ghk-cu-serum/page.tsx   | 112 ---------------
+ src/app/skincare/layout.tsx              |  75 ----------
+ src/app/skincare/page.tsx                | 125 ----------------
+ src/app/skincare/terms/page.tsx          |  33 -----
+ src/components/CartSidebar.tsx           |  30 ++--
+ src/components/Footer.tsx                |   2 +-
+ src/components/SiteSchemas.tsx           |   6 +-
+ src/components/haebit/HaebitFooter.tsx   |  53 +++++++
+ src/components/haebit/HaebitHeader.tsx   |  61 +++++---
+ src/components/haebit/ProductCard.tsx    |  58 ++++++++
+ src/components/haebit/ProductGallery.tsx |  64 +++++++++
+ src/components/haebit/PurchasePanel.tsx  |  69 +++++++++
+ src/components/haebit/QuickAdd.tsx       |  35 +++++
+ src/components/haebit/RoutineBuilder.tsx |  91 ++++++++++++
+ src/components/haebit/SerumPurchase.tsx  |  38 -----
+ src/components/haebit/SignupForm.tsx     |  78 ++++++++++
+ src/components/haebit/Vessel.tsx         |  50 +++++++
+ src/lib/haebit/analytics.ts              |  66 +++++++++
+ src/lib/haebit/catalog.ts                | 132 +++++++++++++++++
+ src/middleware.ts                        |  17 +++
+ 29 files changed, 1452 insertions(+), 425 deletions(-)
+ create mode 100644 src/app/api/haebit/subscribe/route.ts
+ create mode 100644 src/app/haebit/haebit.css
+ create mode 100644 src/app/haebit/layout.tsx
+ create mode 100644 src/app/haebit/page.tsx
+ create mode 100644 src/app/haebit/products/[slug]/page.tsx
+ create mode 100644 src/app/haebit/terms/page.tsx
+ delete mode 100644 src/app/skincare/ghk-cu-serum/page.tsx
+ delete mode 100644 src/app/skincare/layout.tsx
+ delete mode 100644 src/app/skincare/page.tsx
+ delete mode 100644 src/app/skincare/terms/page.tsx
+ create mode 100644 src/components/haebit/HaebitFooter.tsx
+ create mode 100644 src/components/haebit/ProductCard.tsx
+ create mode 100644 src/components/haebit/ProductGallery.tsx
+ create mode 100644 src/components/haebit/PurchasePanel.tsx
+ create mode 100644 src/components/haebit/QuickAdd.tsx
+ create mode 100644 src/components/haebit/RoutineBuilder.tsx
+ delete mode 100644 src/components/haebit/SerumPurchase.tsx
+ create mode 100644 src/components/haebit/SignupForm.tsx
+ create mode 100644 src/components/haebit/Vessel.tsx
+ create mode 100644 src/lib/haebit/analytics.ts
+ create mode 100644 src/lib/haebit/catalog.ts
+
+diff --git a/next.config.ts b/next.config.ts
+index 56a8af7..4447c83 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -4,6 +4,15 @@ import path from "node:path";
+ const LOADER = path.resolve(__dirname, 'src/visual-edits/component-tagger-loader.js');
+ 
+ const nextConfig: NextConfig = {
++  // Haebit moved from /skincare to /haebit. Old links (bios, ads, emails) keep working.
++  async redirects() {
++    return [
++      { source: "/skincare", destination: "/haebit", permanent: true },
++      { source: "/skincare/ghk-cu-serum", destination: "/haebit/products/ghk-cu-serum", permanent: true },
++      { source: "/skincare/terms", destination: "/haebit/terms", permanent: true },
++      { source: "/skincare/:path*", destination: "/haebit", permanent: true },
++    ];
++  },
+   images: {
+     remotePatterns: [
+       {
+diff --git a/src/app/api/haebit/subscribe/route.ts b/src/app/api/haebit/subscribe/route.ts
+new file mode 100644
+index 0000000..53ddcc6
+--- /dev/null
++++ b/src/app/api/haebit/subscribe/route.ts
+@@ -0,0 +1,89 @@
++import { NextResponse } from "next/server";
++
++// Haebit email/SMS signup → Klaviyo, via Klaviyo's client subscriptions endpoint (public company id,
++// no private key on this path).
++//
++// Fails closed: until HAEBIT_KLAVIYO_LIST_ID is set, nothing is sent anywhere and the shopper is told
++// signups are not open yet. Haebit subscribers go to their own list, never the research store's lists.
++//
++// SMS is only subscribed when the shopper ticked the separate SMS consent box (TCPA: prior express
++// written consent). Email-only signups never carry a phone number to Klaviyo.
++
++const KLAVIYO_REVISION = "2025-01-15";
++const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
++
++function toE164US(raw: string): string | null {
++  const digits = raw.replace(/\D/g, "");
++  if (digits.length === 10) return `+1${digits}`;
++  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
++  return null;
++}
++
++export async function POST(request: Request) {
++  let body: { email?: unknown; phone?: unknown; smsConsent?: unknown; source?: unknown };
++  try {
++    body = await request.json();
++  } catch {
++    return NextResponse.json({ ok: false, error: "Please try again." }, { status: 400 });
++  }
++
++  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
++  if (!EMAIL.test(email) || email.length > 200) {
++    return NextResponse.json({ ok: false, error: "Please enter a valid email address." }, { status: 400 });
++  }
++
++  const smsConsent = body.smsConsent === true;
++  let phone: string | null = null;
++  if (smsConsent) {
++    phone = typeof body.phone === "string" ? toE164US(body.phone) : null;
++    if (!phone) {
++      return NextResponse.json({ ok: false, error: "Please enter a 10-digit US mobile number, or untick texts." }, { status: 400 });
++    }
++  }
++
++  const companyId = process.env.NEXT_PUBLIC_KLAVIYO_COMPANY_ID;
++  const listId = process.env.HAEBIT_KLAVIYO_LIST_ID;
++  if (!companyId || !listId) {
++    return NextResponse.json({ ok: false, error: "Signups open soon. Please check back." }, { status: 503 });
++  }
++
++  const subscriptions: Record<string, unknown> = { email: { marketing: { consent: "SUBSCRIBED" } } };
++  if (phone) subscriptions.sms = { marketing: { consent: "SUBSCRIBED" } };
++
++  const source = typeof body.source === "string" ? body.source.slice(0, 60) : "haebit-site";
++  const payload = {
++    data: {
++      type: "subscription",
++      attributes: {
++        custom_source: `Haebit · ${source}`,
++        profile: {
++          data: {
++            type: "profile",
++            attributes: {
++              email,
++              ...(phone ? { phone_number: phone } : {}),
++              properties: { brand: "Haebit" },
++              subscriptions,
++            },
++          },
++        },
++      },
++      relationships: { list: { data: { type: "list", id: listId } } },
++    },
++  };
++
++  try {
++    const res = await fetch(`https://a.klaviyo.com/client/subscriptions?company_id=${encodeURIComponent(companyId)}`, {
++      method: "POST",
++      headers: { "Content-Type": "application/vnd.api+json", accept: "application/vnd.api+json", revision: KLAVIYO_REVISION },
++      body: JSON.stringify(payload),
++    });
++    if (!res.ok) {
++      return NextResponse.json({ ok: false, error: "We couldn't sign you up just now. Please try again." }, { status: 502 });
++    }
++  } catch {
++    return NextResponse.json({ ok: false, error: "We couldn't sign you up just now. Please try again." }, { status: 502 });
++  }
++
++  return NextResponse.json({ ok: true });
++}
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 1869094..9d2ee4b 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -163,8 +163,3 @@ h1, h2, h3, h4, h5, h6, .font-display { font-family: 'Cinzel', serif; }
+ .gold-border { border:1px solid rgba(200,164,93,.20); }
+ .gold-border-hover:hover { border-color:rgba(224,194,122,.48); }
+ * { scrollbar-width:thin; scrollbar-color:rgba(200,164,93,.36) rgba(5,5,5,.9); }
+-
+-/* Haebit (/skincare): its own type and palette, scoped so the rest of the store is untouched. */
+-.haebit { font-family: var(--font-haebit-sans), system-ui, -apple-system, sans-serif; color: #4a3a33; }
+-.haebit h1, .haebit h2, .haebit h3, .haebit h4, .haebit .haebit-serif { font-family: var(--font-haebit-serif), Georgia, serif; font-weight: 400; letter-spacing: -0.01em; }
+-.haebit ::selection { background: #f4d9d4; color: #4a3a33; }
+diff --git a/src/app/haebit/haebit.css b/src/app/haebit/haebit.css
+new file mode 100644
+index 0000000..5683feb
+--- /dev/null
++++ b/src/app/haebit/haebit.css
+@@ -0,0 +1,125 @@
++/* Haebit: its own palette, type and motion. Imported only by the Haebit layout, so none of this reaches
++   the research store. Every text colour here passes 4.5:1 on every Haebit background. */
++
++:root {
++  --hb-cream: #fbf6ef;   /* page */
++  --hb-shell: #f5ece1;   /* alternate section */
++  --hb-sand: #ebddcb;    /* tiles, deeper fills */
++  --hb-blush: #f6ddd0;   /* product hero tint */
++  --hb-line: #e6d6c2;    /* hairlines */
++  --hb-ink: #33261f;     /* text, primary button (13.6:1 on cream) */
++  --hb-muted: #6b574c;   /* secondary text (5.1:1 on sand, the darkest background) */
++  --hb-accent: #e9b48c;  /* sunlight peach-gold: fills and marks only, never text */
++  --hb-accent-text: #8a4b2a; /* accent used as text (4.8:1 on sand) */
++  --hb-ease: cubic-bezier(0.22, 1, 0.36, 1);
++}
++
++/* Some research-store base styles paint the page dark; keep overscroll and gaps cream on Haebit routes. */
++html:has(.haebit), html:has(.haebit) body { background: var(--hb-cream); }
++
++.haebit {
++  font-family: var(--font-haebit-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
++  color: var(--hb-ink);
++  font-size: 1rem;
++  line-height: 1.5;
++}
++.haebit h1, .haebit h2, .haebit h3, .haebit h4, .haebit .hb-serif {
++  font-family: var(--font-haebit-serif), Georgia, serif;
++  font-weight: 400;
++  font-variation-settings: "SOFT" 60, "WONK" 0;
++}
++.haebit ::selection { background: var(--hb-blush); color: var(--hb-ink); }
++
++/* Type scale: 14 / 16 / 20 / 28 / 40 / 56. Headlines tight with slight negative tracking. */
++.haebit .hb-t14 { font-size: 0.875rem; line-height: 1.5; }
++.haebit .hb-t16 { font-size: 1rem; line-height: 1.5; }
++.haebit .hb-t18 { font-size: 1.125rem; line-height: 1.5; }
++.haebit .hb-t20 { font-size: 1.25rem; line-height: 1.35; letter-spacing: -0.01em; }
++.haebit .hb-t28 { font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.015em; }
++.haebit .hb-t40 { font-size: 2.5rem; line-height: 1.08; letter-spacing: -0.02em; }
++.haebit .hb-t56 { font-size: 2.5rem; line-height: 1.05; letter-spacing: -0.025em; }
++@media (min-width: 768px) {
++  .haebit .hb-t56 { font-size: 3.5rem; }
++  .haebit .hb-t40-md { font-size: 2.5rem; line-height: 1.08; letter-spacing: -0.02em; }
++}
++.haebit .hb-eyebrow { font-size: 0.875rem; line-height: 1.5; letter-spacing: 0.08em; color: var(--hb-accent-text); }
++
++/* Section rhythm: 96px mobile-tablet floor is too much on a phone, so 64 → 96 → 128. */
++.haebit .hb-section { padding-block: 4rem; }
++@media (min-width: 768px) { .haebit .hb-section { padding-block: 6rem; } }
++@media (min-width: 1200px) { .haebit .hb-section { padding-block: 8rem; } }
++
++/* Buttons. 48px tall: above the 44px tap-target floor. */
++.haebit .hb-btn {
++  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
++  min-height: 3rem; padding: 0 1.75rem; border-radius: 999px;
++  font-size: 1rem; font-weight: 600; line-height: 1;
++  transition: background-color 200ms var(--hb-ease), color 200ms var(--hb-ease), transform 150ms var(--hb-ease), border-color 200ms var(--hb-ease);
++}
++.haebit .hb-btn:active { transform: scale(0.98); }
++.haebit .hb-btn-primary { background: var(--hb-ink); color: var(--hb-cream); }
++.haebit .hb-btn-primary:hover { background: #4a382e; }
++.haebit .hb-btn-ghost { border: 1px solid var(--hb-ink); color: var(--hb-ink); background: transparent; }
++.haebit .hb-btn-ghost:hover { background: var(--hb-ink); color: var(--hb-cream); }
++.haebit .hb-link { text-decoration: underline; text-decoration-color: var(--hb-accent); text-underline-offset: 0.3em; text-decoration-thickness: 1px; transition: color 150ms var(--hb-ease); }
++.haebit .hb-link:hover { color: var(--hb-accent-text); }
++.haebit :focus-visible { outline: 2px solid var(--hb-accent-text); outline-offset: 3px; border-radius: 6px; }
++
++/* Enter motion: a short rise, 300ms ease-out, staggered by --hb-delay. */
++@keyframes hb-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
++.haebit .hb-enter { animation: hb-rise 300ms var(--hb-ease) both; animation-delay: var(--hb-delay, 0ms); }
++
++.haebit .hb-lift { transition: transform 250ms var(--hb-ease); }
++.haebit .hb-lift:hover { transform: translateY(-3px); }
++
++/* Accordions built on <details>. */
++.haebit details > summary { list-style: none; }
++.haebit details > summary::-webkit-details-marker { display: none; }
++.haebit details .hb-plus { transition: transform 200ms var(--hb-ease); }
++.haebit details[open] .hb-plus { transform: rotate(45deg); }
++
++.haebit .hb-scroll-x { scrollbar-width: none; }
++.haebit .hb-scroll-x::-webkit-scrollbar { display: none; }
++
++@media (prefers-reduced-motion: reduce) {
++  .haebit *, .haebit *::before, .haebit *::after,
++  .haebit-checkout *, .haebit-checkout *::before, .haebit-checkout *::after {
++    animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important;
++  }
++  .haebit .hb-lift:hover { transform: none; }
++}
++
++/* ── Checkout drawer ──────────────────────────────────────────────────────────
++   The bag and checkout are the store's shared drawer (components/CartSidebar), so Haebit shares the same
++   server-priced Stripe checkout. On Haebit routes the drawer gets .haebit-checkout and these rules swap
++   its dark research palette for Haebit's. Scoped to that class, so the research store is unchanged. */
++.haebit-checkout { font-family: var(--font-haebit-sans), ui-sans-serif, system-ui, sans-serif; }
++.haebit-checkout.bg-\[\#0a0a0a\], .haebit-checkout .bg-\[\#0a0a0a\] { background-color: var(--hb-cream) !important; }
++.haebit-checkout .bg-\[\#111111\], .haebit-checkout .bg-\[\#1a1a1a\], .haebit-checkout .from-\[\#111111\] { background-color: #fff !important; background-image: none !important; }
++.haebit-checkout .bg-\[\#2a2520\] { background-color: var(--hb-line) !important; background-image: none !important; }
++.haebit-checkout .border-\[\#2a2520\], .haebit-checkout.border-\[\#2a2520\], .haebit-checkout .border-\[\#444\], .haebit-checkout .border-\[\#4a4a4a\] { border-color: var(--hb-line) !important; }
++.haebit-checkout [class*="border-[#c9a94e]"] { border-color: var(--hb-line) !important; }
++.haebit-checkout .text-\[\#f5e6c8\], .haebit-checkout .text-\[\#0a0a0a\] { color: var(--hb-ink) !important; }
++.haebit-checkout .text-\[\#c8b99a\], .haebit-checkout .text-\[\#a0a0a0\], .haebit-checkout .text-\[\#888888\], .haebit-checkout .text-\[\#8a8074\], .haebit-checkout [class*="text-[#c8b99a]"] { color: var(--hb-muted) !important; }
++.haebit-checkout .text-\[\#c9a94e\] { color: var(--hb-accent-text) !important; }
++.haebit-checkout .text-\[\#2a2520\] { color: var(--hb-sand) !important; }
++.haebit-checkout .placeholder-\[\#666666\]::placeholder { color: #8a7468 !important; }
++.haebit-checkout .font-display { font-family: var(--font-haebit-serif), Georgia, serif !important; font-weight: 400 !important; letter-spacing: -0.01em; }
++.haebit-checkout .bg-\[\#c9a94e\], .haebit-checkout [class*="from-[#c9a94e]"] { background: var(--hb-ink) !important; color: var(--hb-cream) !important; }
++.haebit-checkout [class*="from-[#c9a94e]"] .text-\[\#0a0a0a\], .haebit-checkout [class*="from-[#c9a94e]"] * { color: var(--hb-cream) !important; }
++.haebit-checkout .h-2 > [class*="from-[#c9a94e]"] { background: var(--hb-accent) !important; }
++.haebit-checkout [class*="bg-[#c9a94e]/10"] { background-color: var(--hb-shell) !important; }
++.haebit-checkout .text-green-400 { color: #2f6b3f !important; }
++.haebit-checkout input[type="checkbox"] { accent-color: var(--hb-ink); }
++.haebit-checkout .rounded-xl { border-radius: 1rem; }
++/* Tap targets in the shared drawer are 32-36px; lift them to 44px on Haebit. */
++.haebit-checkout button.w-8.h-8 { width: 2.75rem; height: 2.75rem; }
++.haebit-checkout button.p-1\.5, .haebit-checkout button.p-2 { min-width: 2.75rem; min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }
++.haebit-checkout .font-body { font-family: var(--font-haebit-sans), ui-sans-serif, system-ui, sans-serif !important; }
++.haebit-checkout .text-\[10px\] { font-size: 0.8125rem !important; line-height: 1.45; }
++.haebit-checkout .text-xs { font-size: 0.875rem; }
++.haebit-checkout button { min-height: 2.75rem; }
++.haebit-checkout input[type="text"], .haebit-checkout input[type="email"], .haebit-checkout input[type="tel"], .haebit-checkout input:not([type]) { min-height: 2.75rem; }
++.haebit-checkout input[type="checkbox"] { width: 1.25rem; height: 1.25rem; }
++.haebit-checkout label:has(input[type="checkbox"]) { min-height: 2.75rem; }
++.haebit-checkout label a { display: inline-block; padding-block: 0.5rem; margin-block: -0.5rem; }
+diff --git a/src/app/haebit/layout.tsx b/src/app/haebit/layout.tsx
+new file mode 100644
+index 0000000..f60eb45
+--- /dev/null
++++ b/src/app/haebit/layout.tsx
+@@ -0,0 +1,58 @@
++import type { Metadata, Viewport } from "next";
++import Script from "next/script";
++import { Fraunces, Nunito_Sans } from "next/font/google";
++import { HaebitHeader } from "@/components/haebit/HaebitHeader";
++import { HaebitFooter } from "@/components/haebit/HaebitFooter";
++import "./haebit.css";
++
++// Haebit is a self-contained route segment: its own layout, header, footer, fonts, palette and metadata.
++// Moving it to its own domain later is a middleware host rewrite (see src/middleware.ts, HAEBIT_HOSTS),
++// not a rebuild.
++
++const serif = Fraunces({ subsets: ["latin"], axes: ["SOFT", "opsz"], display: "swap" });
++const sans = Nunito_Sans({ subsets: ["latin"], display: "swap" });
++
++const description =
++  "Haebit is gentle, Korean-inspired skincare named for the Korean word for sunlight. Shop the GHK-Cu Intensive Serum for smoother, brighter-looking skin.";
++
++export const metadata: Metadata = {
++  title: { default: "Haebit · Korean-inspired skincare", template: "%s · Haebit" },
++  description,
++  applicationName: "Haebit",
++  keywords: ["Haebit", "Korean skincare routine", "K-beauty routine", "copper peptide serum", "GHK-Cu serum", "niacinamide serum", "glow serum"],
++  icons: { icon: [{ url: "/haebit/icon.svg", type: "image/svg+xml" }], shortcut: "/haebit/icon.svg", apple: "/haebit/icon.svg" },
++  alternates: { canonical: "/haebit" },
++  openGraph: {
++    type: "website",
++    siteName: "Haebit",
++    url: "/haebit",
++    title: "Haebit · Korean-inspired skincare",
++    description,
++    images: [{ url: "/products/ghk-cu-serum.webp", alt: "GHK-Cu Intensive Serum, 30 mL dropper bottle" }],
++  },
++  twitter: { card: "summary_large_image", title: "Haebit · Korean-inspired skincare", description, images: ["/products/ghk-cu-serum.webp"] },
++};
++
++export const viewport: Viewport = { themeColor: "#fbf6ef" };
++
++const tiktokPixelId = process.env.NEXT_PUBLIC_TIKTOK_PIXEL_ID;
++
++export default function HaebitLayout({ children }: { children: React.ReactNode }) {
++  // Font variables are published on :root (not only on the wrapper) so the shared checkout drawer,
++  // which renders outside this wrapper, picks up Haebit type too.
++  const fontVars = `:root{--font-haebit-serif:${serif.style.fontFamily};--font-haebit-sans:${sans.style.fontFamily};}`;
++  return (
++    <div className="haebit min-h-screen bg-[color:var(--hb-cream)] antialiased">
++      <style dangerouslySetInnerHTML={{ __html: fontVars }} />
++      {tiktokPixelId && (
++        <Script id="tiktok-pixel" strategy="afterInteractive">
++          {`!function (w, d, t) {w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie","holdConsent","revokeConsent","grantConsent"],ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n]);return e},ttq.load=function(e,n){var r="https://analytics.tiktok.com/i18n/pixel/events.js";ttq._i=ttq._i||{},ttq._i[e]=[],ttq._i[e]._u=r,ttq._t=ttq._t||{},ttq._t[e]=+new Date,ttq._o=ttq._o||{},ttq._o[e]=n||{};var o=d.createElement("script");o.type="text/javascript",o.async=!0,o.src=r+"?sdkid="+e+"&lib="+t;var a=d.getElementsByTagName("script")[0];a.parentNode.insertBefore(o,a)};ttq.load(${JSON.stringify(tiktokPixelId)});ttq.page();}(window, document, 'ttq');`}
++        </Script>
++      )}
++      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-white focus:px-4 focus:py-2">Skip to content</a>
++      <HaebitHeader />
++      <div id="main">{children}</div>
++      <HaebitFooter />
++    </div>
++  );
++}
+diff --git a/src/app/haebit/page.tsx b/src/app/haebit/page.tsx
+new file mode 100644
+index 0000000..7486c94
+--- /dev/null
++++ b/src/app/haebit/page.tsx
+@@ -0,0 +1,174 @@
++import type { Metadata } from "next";
++import Link from "next/link";
++import { ProductCard } from "@/components/haebit/ProductCard";
++import { RoutineBuilder } from "@/components/haebit/RoutineBuilder";
++import { SignupForm } from "@/components/haebit/SignupForm";
++import { SunMark } from "@/components/haebit/SunMark";
++import { clips, findHaebitProduct, productHref, products, reviews, SIGNUP_OFFER } from "@/lib/haebit/catalog";
++
++export const metadata: Metadata = {
++  title: { absolute: "Haebit · Korean-inspired skincare for a soft, healthy-looking glow" },
++  alternates: { canonical: "/haebit" },
++};
++
++const principles = [
++  { title: "Hydration first", body: "Skin that holds water looks smoother and brighter. Every Haebit step starts there." },
++  { title: "Gentle layers", body: "Thin, light layers that sink in, one after another, instead of one heavy product." },
++  { title: "Every day, not every so often", body: "Small habits, morning and night. Consistency does more than any one big fix." },
++];
++
++export default function HaebitHome() {
++  const serum = findHaebitProduct("ghk-cu-serum")!;
++  const edit = products.filter(p => p.slug !== "smooth-skin-body-duo").slice(0, 4);
++
++  return (
++    <main>
++      {/* 1 · Hero: one product, one message, one button (rhode). */}
++      <section className="relative overflow-hidden">
++        <div className="mx-auto grid max-w-7xl items-center gap-10 px-5 pb-16 pt-10 md:grid-cols-2 md:gap-16 md:px-10 md:pb-32 md:pt-20">
++          <div className="max-w-xl">
++            <p className="hb-eyebrow hb-enter">Korean-inspired skincare</p>
++            <h1 className="hb-t56 hb-enter mt-4" style={{ ["--hb-delay" as string]: "60ms" }}>
++              Glow like<br />morning light.
++            </h1>
++            <p className="hb-t18 hb-enter mt-6 max-w-md text-[color:var(--hb-muted)]" style={{ ["--hb-delay" as string]: "120ms" }}>
++              Haebit means sunlight in Korean. It starts with one serum: water-light copper peptide drops for smoother, brighter-looking skin.
++            </p>
++            <div className="hb-enter mt-8 flex flex-wrap items-center gap-x-6 gap-y-4" style={{ ["--hb-delay" as string]: "180ms" }}>
++              <Link href={productHref(serum)} className="hb-btn hb-btn-primary">Shop the serum</Link>
++              <p className="hb-t16 text-[color:var(--hb-muted)]">${serum.cartProduct!.price.toFixed(2)} · 30 mL</p>
++            </div>
++          </div>
++
++          <Link href={productHref(serum)} className="group relative mx-auto block w-full max-w-[34rem]" aria-label="GHK-Cu Intensive Serum">
++            <div className="relative aspect-[5/6] overflow-hidden rounded-[2rem] bg-[color:var(--hb-blush)]">
++              {/* the sun: one warm hue, no rainbow */}
++              <div aria-hidden="true" className="absolute left-1/2 top-[18%] h-[70%] w-[90%] -translate-x-1/2 rounded-full bg-[radial-gradient(circle,#fbe3c9_0%,#f8d6bd_45%,rgba(246,221,208,0)_72%)]" />
++              <img
++                src={serum.image!.src}
++                alt={serum.image!.alt}
++                width={serum.image!.width}
++                height={serum.image!.height}
++                fetchPriority="high"
++                className="absolute bottom-[6%] left-1/2 h-[84%] w-auto -translate-x-1/2 object-contain drop-shadow-[0_40px_40px_rgba(90,55,35,0.22)] transition-transform duration-300 ease-out group-hover:-translate-y-1"
++              />
++            </div>
++          </Link>
++        </div>
++      </section>
++
++      {/* 2 · The edit: friendly product cards, price visible, quick add (Glossier). */}
++      <section id="shop" className="hb-section scroll-mt-20 bg-[color:var(--hb-shell)]">
++        <div className="mx-auto max-w-7xl px-5 md:px-10">
++          <div className="flex flex-wrap items-end justify-between gap-4">
++            <div>
++              <p className="hb-eyebrow">Shop Haebit</p>
++              <h2 className="hb-t40 mt-3">The edit</h2>
++            </div>
++            <p className="hb-t16 max-w-sm text-[color:var(--hb-muted)]">The serum ships today. The rest of the routine is on its way.</p>
++          </div>
++          <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-10 md:mt-14 md:grid-cols-4 md:gap-x-6">
++            {edit.map((p, i) => <ProductCard key={p.slug} product={p} priority={i === 0} />)}
++          </div>
++        </div>
++      </section>
++
++      {/* 3 · Why K-beauty: an editorial statement and plain principles, not an icon row. */}
++      <section className="hb-section">
++        <div className="mx-auto grid max-w-7xl gap-12 px-5 lg:grid-cols-[1fr_1.1fr] lg:gap-24 md:px-10">
++          <div>
++            <p className="hb-eyebrow">Why Korean skincare</p>
++            <h2 className="hb-t40 mt-3 max-w-md">Soft, steady care beats harsh quick fixes.</h2>
++          </div>
++          <ol className="divide-y divide-[color:var(--hb-line)] border-y border-[color:var(--hb-line)]">
++            {principles.map((p, i) => (
++              <li key={p.title} className="grid grid-cols-[2.5rem_1fr] gap-4 py-6 md:py-8">
++                <span className="hb-serif hb-t20 text-[color:var(--hb-accent-text)]">{String(i + 1).padStart(2, "0")}</span>
++                <div>
++                  <h3 className="hb-t28">{p.title}</h3>
++                  <p className="hb-t16 mt-2 max-w-md text-[color:var(--hb-muted)]">{p.body}</p>
++                </div>
++              </li>
++            ))}
++          </ol>
++        </div>
++      </section>
++
++      {/* 4 · Routine builder. */}
++      <section id="routine" className="hb-section scroll-mt-20 bg-[color:var(--hb-shell)]">
++        <div className="mx-auto grid max-w-7xl gap-10 px-5 lg:grid-cols-[0.8fr_1.2fr] lg:gap-24 md:px-10">
++          <div>
++            <p className="hb-eyebrow">Build your routine</p>
++            <h2 className="hb-t40 mt-3">Five steps. Two minutes.</h2>
++            <p className="hb-t16 mt-4 max-w-sm text-[color:var(--hb-muted)]">Cleanse, tone, serum, moisturize, and sunscreen in the morning. Thin layers, lightest first.</p>
++          </div>
++          <RoutineBuilder />
++        </div>
++      </section>
++
++      {/* 5 · Social proof. Placeholder slots only: no review is shown until a real, verified one exists. */}
++      <section className="hb-section" aria-labelledby="proof-title">
++        <div className="mx-auto max-w-7xl px-5 md:px-10">
++          <div className="flex flex-wrap items-end justify-between gap-4">
++            <div>
++              <p className="hb-eyebrow">On real skin</p>
++              <h2 id="proof-title" className="hb-t40 mt-3">Your glow, your words.</h2>
++            </div>
++            <p className="hb-t16 max-w-sm text-[color:var(--hb-muted)]">
++              {reviews.length === 0
++                ? "Reviews open with our first orders. We only post reviews from verified buyers."
++                : "Reviews from verified buyers."}
++            </p>
++          </div>
++          <ul className="hb-scroll-x -mx-5 mt-10 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 md:mx-0 md:mt-14 md:grid md:grid-cols-4 md:gap-6 md:overflow-visible md:px-0">
++            {(clips.length ? clips.slice(0, 4) : Array.from({ length: 4 }, () => null)).map((clip, i) => (
++              <li key={i} className="w-[62%] shrink-0 snap-start sm:w-[40%] md:w-auto">
++                {clip ? (
++                  <video src={clip.src} poster={clip.poster} controls playsInline preload="none" className="aspect-[9/16] w-full rounded-[1.5rem] object-cover" />
++                ) : (
++                  <div className="flex aspect-[9/16] w-full flex-col justify-between rounded-[1.5rem] border border-dashed md:aspect-[4/5] border-[color:var(--hb-line)] bg-[color:var(--hb-shell)] p-5">
++                    <SunMark className="h-8 w-8 text-[color:var(--hb-accent)]" />
++                    <div>
++                      <p className="hb-serif hb-t20">Your Haebit moment</p>
++                      <p className="hb-t14 mt-1 text-[color:var(--hb-muted)]">Creator clips land here soon.</p>
++                    </div>
++                  </div>
++                )}
++              </li>
++            ))}
++          </ul>
++        </div>
++      </section>
++
++      {/* 6 · Brand story: calm editorial type (Aesop). */}
++      <section id="story" className="hb-section scroll-mt-20 border-t border-[color:var(--hb-line)]">
++        <div className="mx-auto max-w-7xl px-5 md:px-10">
++          <div className="grid gap-10 lg:grid-cols-[14rem_1fr] lg:gap-24">
++            <p className="hb-eyebrow">Our story</p>
++            <div className="max-w-3xl">
++              <p className="hb-serif hb-t28 md:text-[2.5rem] md:leading-[1.15] md:tracking-[-0.02em]">
++                <span lang="ko">햇빛</span>, haebit: sunlight. We named it for the soft light of early morning, the kind that makes skin look rested and real.
++              </p>
++              <div className="hb-t16 mt-10 grid gap-6 text-[color:var(--hb-muted)] md:grid-cols-2 md:gap-10">
++                <p>Korean skincare taught us that good skin comes from small, gentle habits, repeated every day. Not harsh fixes, and not a shelf full of products.</p>
++                <p>So we keep it simple. A few steps, light textures, and plain words about what each one does. Nothing promised that a bottle can&apos;t keep.</p>
++              </div>
++            </div>
++          </div>
++        </div>
++      </section>
++
++      {/* 7 · Email and SMS signup. */}
++      <section id="join" className="scroll-mt-20 bg-[color:var(--hb-blush)]">
++        <div className="hb-section mx-auto grid max-w-7xl items-center gap-10 px-5 lg:grid-cols-2 lg:gap-24 md:px-10">
++          <div>
++            <p className="hb-eyebrow">Join Haebit</p>
++            <h2 className="hb-t40 mt-3">{SIGNUP_OFFER}.</h2>
++            <p className="hb-t16 mt-4 max-w-md text-[color:var(--hb-muted)]">Be first to hear when the toner and cream launch, plus simple routine tips. No spam.</p>
++          </div>
++          <SignupForm source="home" />
++        </div>
++      </section>
++    </main>
++  );
++}
+diff --git a/src/app/haebit/products/[slug]/page.tsx b/src/app/haebit/products/[slug]/page.tsx
+new file mode 100644
+index 0000000..1a70d1e
+--- /dev/null
++++ b/src/app/haebit/products/[slug]/page.tsx
+@@ -0,0 +1,170 @@
++import type { Metadata } from "next";
++import Link from "next/link";
++import { notFound } from "next/navigation";
++import { ProductCard } from "@/components/haebit/ProductCard";
++import { ProductGallery } from "@/components/haebit/ProductGallery";
++import { PurchasePanel } from "@/components/haebit/PurchasePanel";
++import {
++  availableProducts, findHaebitProduct, HAEBIT_BASE, productHref, products, routineSteps, shipping, SUPPORT_EMAIL,
++} from "@/lib/haebit/catalog";
++
++// Only products with a real price get a page. Coming-soon products have no page to 404 into.
++export function generateStaticParams() {
++  return availableProducts.map(p => ({ slug: p.slug }));
++}
++export const dynamicParams = false;
++
++type Params = { params: Promise<{ slug: string }> };
++
++export async function generateMetadata({ params }: Params): Promise<Metadata> {
++  const { slug } = await params;
++  const p = findHaebitProduct(slug);
++  if (!p || !p.cartProduct) return {};
++  const title = `${p.name}, ${p.size?.split(" / ")[0] ?? ""}`.replace(/, $/, "");
++  return {
++    title,
++    description: p.description,
++    alternates: { canonical: productHref(p) },
++    openGraph: {
++      siteName: "Haebit",
++      type: "website",
++      url: productHref(p),
++      title: `${p.name} · Haebit`,
++      description: p.description,
++      images: p.image ? [{ url: p.image.src, alt: p.image.alt }] : undefined,
++    },
++    twitter: { card: "summary_large_image", title: `${p.name} · Haebit`, description: p.description, images: p.image ? [p.image.src] : undefined },
++  };
++}
++
++function Accordion({ title, children, open = false }: { title: string; children: React.ReactNode; open?: boolean }) {
++  return (
++    <details open={open} className="group">
++      <summary className="flex min-h-14 cursor-pointer items-center justify-between gap-4 py-4">
++        <span className="hb-serif hb-t20">{title}</span>
++        <span aria-hidden="true" className="hb-plus text-2xl leading-none text-[color:var(--hb-accent-text)]">+</span>
++      </summary>
++      <div className="hb-t16 pb-6 text-[color:var(--hb-muted)]">{children}</div>
++    </details>
++  );
++}
++
++export default async function HaebitProductPage({ params }: Params) {
++  const { slug } = await params;
++  const p = findHaebitProduct(slug);
++  if (!p || p.status !== "available" || !p.cartProduct) notFound();
++  const price = p.cartProduct.price;
++  const stepIndex = routineSteps.findIndex(s => s.id === p.step);
++
++  const routine = products.filter(x => x.slug !== p.slug && x.slug !== "smooth-skin-body-duo").slice(0, 3);
++
++  const jsonLd = {
++    "@context": "https://schema.org",
++    "@type": "Product",
++    name: p.name,
++    brand: { "@type": "Brand", name: "Haebit" },
++    description: p.description,
++    image: p.image ? [`https://lionelitewellness.com${p.image.src}`] : undefined,
++    sku: p.cartProduct.id,
++    offers: {
++      "@type": "Offer",
++      priceCurrency: "USD",
++      price: price.toFixed(2),
++      availability: "https://schema.org/InStock",
++      url: `https://lionelitewellness.com${productHref(p)}`,
++    },
++  };
++
++  return (
++    <main>
++      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
++
++      <nav aria-label="Breadcrumb" className="hb-t14 mx-auto max-w-7xl px-5 pt-6 text-[color:var(--hb-muted)] md:px-10">
++        <Link href={HAEBIT_BASE} className="-mx-1 inline-flex min-h-11 min-w-11 items-center px-1 hover:text-[color:var(--hb-ink)]">Haebit</Link>
++        <span aria-hidden="true" className="px-2">/</span>
++        <span>{p.name}</span>
++      </nav>
++
++      <section className="mx-auto grid max-w-7xl gap-10 px-5 pb-16 pt-2 lg:grid-cols-[1.1fr_1fr] lg:gap-20 md:px-10 md:pb-32">
++        <div className="mx-auto w-full max-w-xl lg:sticky lg:top-24 lg:max-w-none lg:self-start">
++          <ProductGallery product={p} />
++        </div>
++
++        <div className="mx-auto w-full max-w-xl lg:max-w-none lg:pt-4">
++          {stepIndex >= 0 && <p className="hb-eyebrow">Step {stepIndex + 1} · {routineSteps[stepIndex].label}</p>}
++          <h1 className="hb-t40 hb-t40-md mt-3">{p.name}</h1>
++          <p className="hb-t18 mt-3 text-[color:var(--hb-muted)]">{p.tagline}.</p>
++          <p className="hb-t28 hb-serif mt-6 tabular-nums">
++            ${price.toFixed(2)} <span className="hb-t16 font-sans text-[color:var(--hb-muted)]">· {p.size}</span>
++          </p>
++
++          <p className="hb-t16 mt-6 max-w-lg">{p.description}</p>
++
++          <ul className="mt-6 grid grid-cols-2 gap-x-6 gap-y-2">
++            {p.benefits?.map(b => (
++              <li key={b} className="hb-t14 flex items-center gap-2">
++                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--hb-accent)]" />{b}
++              </li>
++            ))}
++          </ul>
++
++          <div className="mt-8">
++            <PurchasePanel product={p.cartProduct} />
++          </div>
++
++          <ul className="hb-t14 mt-6 grid gap-3 text-[color:var(--hb-muted)] sm:grid-cols-3" aria-label="Good to know before you buy">
++            <li className="rounded-2xl bg-[color:var(--hb-shell)] px-4 py-3"><span className="block font-semibold text-[color:var(--hb-ink)]">Secure checkout</span>Card payments by Stripe</li>
++            <li className="rounded-2xl bg-[color:var(--hb-shell)] px-4 py-3"><span className="block font-semibold text-[color:var(--hb-ink)]">Ships from the US</span>Free over ${shipping.freeThreshold}</li>
++            <li className="rounded-2xl bg-[color:var(--hb-shell)] px-4 py-3"><span className="block font-semibold text-[color:var(--hb-ink)]">Damaged? We fix it</span>Tell us within 7 days</li>
++          </ul>
++
++          {p.packagingNote && <p className="hb-t14 mt-6 text-[color:var(--hb-muted)]">{p.packagingNote}</p>}
++
++          <div className="mt-10 divide-y divide-[color:var(--hb-line)] border-y border-[color:var(--hb-line)]">
++            <Accordion title="How to use" open>
++              <ol className="list-decimal space-y-2 pl-5">{p.howToUse?.map(s => <li key={s}>{s}</li>)}</ol>
++            </Accordion>
++            <Accordion title="Key ingredients">
++              <ul className="space-y-3">
++                {p.keyIngredients?.map(i => (
++                  <li key={i.name}><span className="font-semibold text-[color:var(--hb-ink)]">{i.name}.</span> {i.what}</li>
++                ))}
++              </ul>
++            </Accordion>
++            <Accordion title="Who it's for">
++              <p>{p.whoFor}</p>
++            </Accordion>
++            <Accordion title="Full ingredient list">
++              {p.inci ? <p>{p.inci}</p> : <p>The full ingredient list is printed on the bottle and box. We&apos;re adding it to this page soon.</p>}
++            </Accordion>
++            <Accordion title="Good to know">
++              <p>{p.cautions}</p>
++              {p.storage && <p className="mt-3">{p.storage}</p>}
++              <p className="mt-3">A cosmetic product. It is not intended to diagnose, treat, cure or prevent any disease.</p>
++            </Accordion>
++            <Accordion title="Shipping and returns">
++              <p>Ground shipping is ${shipping.groundPrice}, free on orders of ${shipping.freeThreshold} or more. Your total shows before you pay.</p>
++              <p className="mt-3">Arrived damaged or wrong? Email <a className="hb-link" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> within 7 days of delivery with your order number and photos. <Link className="hb-link" href={`${HAEBIT_BASE}/terms`}>Full terms</Link></p>
++            </Accordion>
++          </div>
++        </div>
++      </section>
++
++      {/* Complete your routine: the cross-sell. Bundle pricing appears here once more steps are on sale. */}
++      <section className="hb-section bg-[color:var(--hb-shell)]">
++        <div className="mx-auto max-w-7xl px-5 md:px-10">
++          <div className="flex flex-wrap items-end justify-between gap-4">
++            <div>
++              <p className="hb-eyebrow">Complete your routine</p>
++              <h2 className="hb-t40 mt-3">Better together.</h2>
++            </div>
++            <p className="hb-t16 max-w-sm text-[color:var(--hb-muted)]">Routine sets with a bundle price arrive as each step launches. Join the list to hear first.</p>
++          </div>
++          <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-10 md:grid-cols-3 md:gap-x-6">
++            {routine.map(x => <ProductCard key={x.slug} product={x} />)}
++          </div>
++        </div>
++      </section>
++    </main>
++  );
++}
+diff --git a/src/app/haebit/terms/page.tsx b/src/app/haebit/terms/page.tsx
+new file mode 100644
+index 0000000..b64a2e4
+--- /dev/null
++++ b/src/app/haebit/terms/page.tsx
+@@ -0,0 +1,47 @@
++import type { Metadata } from "next";
++import Link from "next/link";
++import { HAEBIT_BASE, SUPPORT_EMAIL, shipping } from "@/lib/haebit/catalog";
++import { ghkSerum } from "@/lib/skincareProduct";
++
++export const metadata: Metadata = {
++  title: { absolute: "Shipping, returns and terms · Haebit" },
++  description: "Haebit shipping costs, returns, help with damaged orders, and text message terms.",
++  alternates: { canonical: `${HAEBIT_BASE}/terms` },
++};
++
++const sections: { id: string; title: string; body: React.ReactNode }[] = [
++  { id: "products", title: "Our products", body: "Haebit products are cosmetics for external use. Follow the directions on the label." },
++  { id: "price", title: "Price", body: `The GHK-Cu Intensive Serum is $${ghkSerum.price.toFixed(2)} per 30 mL bottle before discounts and shipping. Your order total and shipping show before you pay. Orders are processed after payment clears.` },
++  { id: "shipping", title: "Shipping", body: `Ground shipping is $${shipping.groundPrice}, and free on orders of $${shipping.freeThreshold} or more. Orders ship from the US. Haebit orders are sold and shipped by Lion Elite Wellness.` },
++  {
++    id: "returns",
++    title: "Damaged items and returns",
++    body: (
++      <>
++        If something arrives damaged or wrong, tell us within 7 days of delivery. Email <a className="hb-link" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> with your order number and photos of the package and product, and we&apos;ll review a replacement or refund. For any other return request, email us with your order number.
++      </>
++    ),
++  },
++  {
++    id: "texts",
++    title: "Text messages",
++    body: "If you sign up for texts, you agree to receive recurring automated marketing messages from Haebit at the number you gave. Consent is not a condition of purchase. Message frequency varies. Message and data rates may apply. Reply STOP to cancel at any time, or HELP for help.",
++  },
++];
++
++export default function HaebitTerms() {
++  return (
++    <main className="mx-auto max-w-3xl px-5 py-12 md:px-10 md:py-24">
++      <Link href={HAEBIT_BASE} className="hb-t16 inline-flex min-h-11 items-center text-[color:var(--hb-muted)] hover:text-[color:var(--hb-ink)]">← Back to Haebit</Link>
++      <h1 className="hb-t40 mt-6">Shipping, returns and terms</h1>
++      <div className="mt-10 divide-y divide-[color:var(--hb-line)] border-y border-[color:var(--hb-line)]">
++        {sections.map(s => (
++          <section key={s.id} id={s.id} className="scroll-mt-24 py-8">
++            <h2 className="hb-t28">{s.title}</h2>
++            <p className="hb-t16 mt-3 text-[color:var(--hb-muted)]">{s.body}</p>
++          </section>
++        ))}
++      </div>
++    </main>
++  );
++}
+diff --git a/src/app/sitemap.ts b/src/app/sitemap.ts
+index 4ce1bf4..e281864 100644
+--- a/src/app/sitemap.ts
++++ b/src/app/sitemap.ts
+@@ -7,8 +7,9 @@ export default function sitemap(): MetadataRoute.Sitemap {
+ 
+   const staticRoutes: MetadataRoute.Sitemap = [
+     { url: `${base}/research`, lastModified: now, changeFrequency: "weekly", priority: 1 },
+-    { url: `${base}/skincare`, lastModified: now, changeFrequency: "weekly", priority: 0.8 },
+-    { url: `${base}/skincare/ghk-cu-serum`, lastModified: now, changeFrequency: "weekly", priority: 0.8 },
++    { url: `${base}/haebit`, lastModified: now, changeFrequency: "weekly", priority: 0.8 },
++    { url: `${base}/haebit/products/ghk-cu-serum`, lastModified: now, changeFrequency: "weekly", priority: 0.8 },
++    { url: `${base}/haebit/terms`, lastModified: now, changeFrequency: "monthly", priority: 0.3 },
+     { url: `${base}/coa`, lastModified: now, changeFrequency: "weekly", priority: 0.8 },
+     { url: `${base}/terms`, lastModified: now, changeFrequency: "monthly", priority: 0.3 },
+     { url: `${base}/disclaimers`, lastModified: now, changeFrequency: "monthly", priority: 0.3 },
+diff --git a/src/app/skincare/ghk-cu-serum/page.tsx b/src/app/skincare/ghk-cu-serum/page.tsx
+deleted file mode 100644
+index 0917bf1..0000000
+--- a/src/app/skincare/ghk-cu-serum/page.tsx
++++ /dev/null
+@@ -1,112 +0,0 @@
+-import type { Metadata } from "next";
+-import Link from "next/link";
+-import { SerumPurchase } from "@/components/haebit/SerumPurchase";
+-import { ghkSerum } from "@/lib/skincareProduct";
+-
+-const description =
+-  "A lightweight copper peptide (GHK-Cu) serum with niacinamide, hyaluronic acid, glycerin and aloe. Helps skin look smoother, firmer and more even while it feels hydrated. 30 mL, fragrance-free.";
+-
+-export const metadata: Metadata = {
+-  title: { absolute: "GHK-Cu Intensive Serum, 30 mL · Haebit" },
+-  description,
+-  alternates: { canonical: "/skincare/ghk-cu-serum" },
+-  openGraph: {
+-    siteName: "Haebit",
+-    url: "https://lionelitewellness.com/skincare/ghk-cu-serum",
+-    title: "GHK-Cu Intensive Serum · Haebit",
+-    description,
+-    images: [{ url: ghkSerum.image, alt: "GHK-Cu Intensive Serum, 30 mL glass dropper bottle" }],
+-  },
+-  twitter: { card: "summary_large_image", title: "GHK-Cu Intensive Serum · Haebit", description, images: [ghkSerum.image] },
+-};
+-
+-const highlights = ["Smoother-looking texture", "Firmer-looking skin", "Hydrated, soft feel", "More even-looking tone"];
+-
+-// Plain-language ingredient notes, so shoppers can see what each key ingredient is there for.
+-const ingredients = [
+-  { name: "GHK-Cu (copper peptide)", what: "The star of the formula, for skin that looks smoother and firmer." },
+-  { name: "Niacinamide", what: "Helps skin tone look more even and bright." },
+-  { name: "Hyaluronic acid and glycerin", what: "Draw in moisture so skin feels plump and hydrated." },
+-  { name: "Aloe vera", what: "A soothing, lightweight base that feels fresh on skin." },
+-];
+-
+-const faqs = [
+-  { q: "How do I store it?", a: "Keep it in the refrigerator with the cap closed, as the label directs." },
+-  { q: "Does it have a fragrance?", a: "No. The serum is fragrance-free." },
+-  { q: "What does shipping cost?", a: "Ground shipping is $25, and free on orders of $200 or more. Your total shows before you pay." },
+-  { q: "What if my order arrives damaged?", a: "Email info@lionelitewellness.com within 7 days of delivery with your order number and photos, and we'll review a replacement or refund." },
+-];
+-
+-export default function SerumPage() {
+-  return (
+-    <main>
+-      <div className="mx-auto max-w-6xl px-5 pt-6 text-xs text-[#9b857a] sm:px-8">
+-        <Link href="/skincare" className="hover:text-[#4a3a33]">Haebit</Link>
+-        <span aria-hidden="true"> / </span>
+-        <span>GHK-Cu Intensive Serum</span>
+-      </div>
+-
+-      <section className="mx-auto grid max-w-6xl gap-10 px-5 pb-16 pt-6 sm:px-8 md:grid-cols-2 md:gap-14 md:pb-24">
+-        <div className="space-y-4 md:sticky md:top-24 md:self-start">
+-          <div className="relative overflow-hidden rounded-[2.25rem] bg-gradient-to-b from-[#fff9f3] via-[#fbeee6] to-[#f4d9d4] p-8 sm:p-12">
+-            <img src={ghkSerum.image} alt="GHK-Cu Intensive Serum, 30 mL glass dropper bottle with gold cap" width={900} height={900} className="mx-auto aspect-[4/5] w-full object-contain" />
+-            <span className="absolute left-5 top-5 rounded-full bg-white/85 px-3 py-1 text-xs text-[#6b5850]">1 fl oz · 30 mL</span>
+-          </div>
+-          <p className="text-center text-xs leading-5 text-[#9b857a]">Currently ships in its original Lion Elite Beauty bottle.</p>
+-        </div>
+-
+-        <div className="space-y-7">
+-          <div className="space-y-3">
+-            <p className="text-xs uppercase tracking-[0.28em] text-[#b48f6a]">Haebit · Copper peptide serum</p>
+-            <h1 className="text-[2.6rem] leading-[1.05] sm:text-5xl">GHK-Cu Intensive Serum</h1>
+-            <p className="text-[#6b5850]">Lightweight drops for smoother, firmer-looking, radiant skin.</p>
+-          </div>
+-          <p className="haebit-serif text-3xl text-[#4a3a33]">${ghkSerum.price.toFixed(2)} <span className="font-sans text-sm text-[#9b857a]">30 mL</span></p>
+-          <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm text-[#4a3a33]">
+-            {highlights.map(h => (
+-              <li key={h} className="flex items-center gap-2"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#c9a46a]" />{h}</li>
+-            ))}
+-          </ul>
+-          <SerumPurchase />
+-
+-          <div className="divide-y divide-[#ecdccb] border-y border-[#ecdccb]">
+-            <details open className="group py-5">
+-              <summary className="flex cursor-pointer list-none items-center justify-between text-lg haebit-serif">What's inside<span aria-hidden="true" className="text-[#c9a46a] transition group-open:rotate-45">+</span></summary>
+-              <ul className="mt-4 space-y-3">
+-                {ingredients.map(i => (
+-                  <li key={i.name} className="text-sm leading-6 text-[#6b5850]"><span className="font-semibold text-[#4a3a33]">{i.name}.</span> {i.what}</li>
+-                ))}
+-              </ul>
+-            </details>
+-            <details className="group py-5">
+-              <summary className="flex cursor-pointer list-none items-center justify-between text-lg haebit-serif">How to use<span aria-hidden="true" className="text-[#c9a46a] transition group-open:rotate-45">+</span></summary>
+-              <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm leading-6 text-[#6b5850]">
+-                <li>Cleanse and pat skin dry.</li>
+-                <li>Apply 2 to 3 drops to face and neck, and press gently until absorbed.</li>
+-                <li>Follow with moisturizer, and sunscreen during the day.</li>
+-              </ol>
+-            </details>
+-            <details className="group py-5">
+-              <summary className="flex cursor-pointer list-none items-center justify-between text-lg haebit-serif">Good to know<span aria-hidden="true" className="text-[#c9a46a] transition group-open:rotate-45">+</span></summary>
+-              <p className="mt-4 text-sm leading-6 text-[#6b5850]">For external use only. Avoid contact with eyes. Stop use if irritation occurs. Keep out of reach of children.</p>
+-            </details>
+-          </div>
+-        </div>
+-      </section>
+-
+-      <section className="bg-[#f8efe5]">
+-        <div className="mx-auto max-w-3xl px-5 py-16 sm:px-8">
+-          <h2 className="text-center text-3xl">Questions</h2>
+-          <div className="mt-8 divide-y divide-[#e6d3bf] border-y border-[#e6d3bf]">
+-            {faqs.map(f => (
+-              <details key={f.q} className="group py-5">
+-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-[#4a3a33]">{f.q}<span aria-hidden="true" className="text-[#c9a46a] transition group-open:rotate-45">+</span></summary>
+-                <p className="mt-3 text-sm leading-6 text-[#6b5850]">{f.a}</p>
+-              </details>
+-            ))}
+-          </div>
+-        </div>
+-      </section>
+-    </main>
+-  );
+-}
+diff --git a/src/app/skincare/layout.tsx b/src/app/skincare/layout.tsx
+deleted file mode 100644
+index e28eeb7..0000000
+--- a/src/app/skincare/layout.tsx
++++ /dev/null
+@@ -1,75 +0,0 @@
+-import type { Metadata } from "next";
+-import Link from "next/link";
+-import { Fraunces, Nunito_Sans } from "next/font/google";
+-import { HaebitHeader } from "@/components/haebit/HaebitHeader";
+-import { SunMark } from "@/components/haebit/SunMark";
+-
+-const serif = Fraunces({ subsets: ["latin"], variable: "--font-haebit-serif", display: "swap" });
+-const sans = Nunito_Sans({ subsets: ["latin"], variable: "--font-haebit-sans", display: "swap" });
+-
+-const description =
+-  "Haebit is gentle, Korean-inspired skincare named for the Korean word for sunlight. Shop the GHK-Cu Intensive Serum, a copper peptide serum with niacinamide for smoother, firmer-looking, radiant skin.";
+-
+-// Overrides the store-wide metadata so nothing from the research catalog shows on Haebit pages.
+-export const metadata: Metadata = {
+-  title: { default: "Haebit · Korean-inspired skincare", template: "%s · Haebit" },
+-  description,
+-  applicationName: "Haebit",
+-  keywords: [
+-    "Haebit",
+-    "Korean-inspired skincare",
+-    "K-beauty routine",
+-    "copper peptide serum",
+-    "GHK-Cu serum",
+-    "niacinamide serum",
+-    "face serum",
+-    "skincare for women",
+-  ],
+-  icons: { icon: [{ url: "/haebit/icon.svg", type: "image/svg+xml" }], shortcut: "/haebit/icon.svg", apple: "/haebit/icon.svg" },
+-  alternates: { canonical: "/skincare" },
+-  openGraph: {
+-    type: "website",
+-    siteName: "Haebit",
+-    url: "https://lionelitewellness.com/skincare",
+-    title: "Haebit · Korean-inspired skincare",
+-    description,
+-    images: [{ url: "/products/ghk-cu-serum.webp", alt: "GHK-Cu Intensive Serum, 30 mL dropper bottle" }],
+-  },
+-  twitter: {
+-    card: "summary_large_image",
+-    title: "Haebit · Korean-inspired skincare",
+-    description,
+-    images: ["/products/ghk-cu-serum.webp"],
+-  },
+-};
+-
+-export default function HaebitLayout({ children }: { children: React.ReactNode }) {
+-  return (
+-    <div className={`haebit ${serif.variable} ${sans.variable} min-h-screen bg-[#fdf8f2] antialiased`}>
+-      <HaebitHeader />
+-      {children}
+-      <footer className="border-t border-[#ecdccb] bg-[#f8efe5]">
+-        <div className="mx-auto grid max-w-6xl gap-8 px-5 py-12 text-sm text-[#6b5850] sm:px-8 md:grid-cols-3">
+-          <div className="space-y-3">
+-            <div className="flex items-center gap-2 text-[#4a3a33]">
+-              <SunMark className="h-6 w-6 text-[#c9a46a]" />
+-              <span className="haebit-serif text-xl">Haebit</span>
+-              <span className="text-xs tracking-[0.2em] text-[#b48f6a]" lang="ko">햇빛</span>
+-            </div>
+-            <p className="max-w-xs leading-6">Haebit means sunlight in Korean. Simple daily rituals for skin that looks rested and bright.</p>
+-          </div>
+-          <nav aria-label="Haebit links" className="flex flex-col gap-2">
+-            <Link href="/skincare/ghk-cu-serum" className="hover:text-[#4a3a33]">GHK-Cu Intensive Serum</Link>
+-            <Link href="/skincare#ritual" className="hover:text-[#4a3a33]">The ritual</Link>
+-            <Link href="/skincare/terms" className="hover:text-[#4a3a33]">Shipping, returns and terms</Link>
+-          </nav>
+-          <div className="space-y-2">
+-            <p>Questions about your order?</p>
+-            <a href="mailto:info@lionelitewellness.com" className="underline decoration-[#d8bfa3] underline-offset-4 hover:text-[#4a3a33]">info@lionelitewellness.com</a>
+-            <p className="pt-3 text-xs text-[#9b857a]">Sold and shipped by Lion Elite Wellness. Cosmetic products for external use.</p>
+-          </div>
+-        </div>
+-      </footer>
+-    </div>
+-  );
+-}
+diff --git a/src/app/skincare/page.tsx b/src/app/skincare/page.tsx
+deleted file mode 100644
+index 85a2695..0000000
+--- a/src/app/skincare/page.tsx
++++ /dev/null
+@@ -1,125 +0,0 @@
+-import type { Metadata } from "next";
+-import Link from "next/link";
+-import { ghkSerum } from "@/lib/skincareProduct";
+-import { SunMark } from "@/components/haebit/SunMark";
+-
+-export const metadata: Metadata = {
+-  title: { absolute: "Haebit · Korean-inspired skincare" },
+-  alternates: { canonical: "/skincare" },
+-};
+-
+-const ritual = [
+-  { step: "01", title: "Cleanse", body: "Start with clean, dry skin, morning and night." },
+-  { step: "02", title: "Serum", body: "Press 2 to 3 drops of the GHK-Cu Intensive Serum into face and neck." },
+-  { step: "03", title: "Seal", body: "Follow with your moisturizer, and sunscreen during the day." },
+-];
+-
+-// Planned Haebit products from the launch kit. Shown as "coming soon" only: no prices, no buy buttons.
+-const comingSoon = [
+-  { name: "Rice Glow Toner", note: "Milky, soft hydration", tint: "bg-[#f7f3ec]" },
+-  { name: "Collagen Jelly Cream", note: "Bouncy daily moisture", tint: "bg-[#fbe5d8]" },
+-  { name: "Overnight Gel Mask", note: "A calm, plush finish", tint: "bg-[#ece4f3]" },
+-  { name: "Smooth Skin Body Duo", note: "Body wash and lotion", tint: "bg-[#e6eee3]" },
+-];
+-
+-export default function HaebitHome() {
+-  return (
+-    <main>
+-      {/* Hero: morning light */}
+-      <section className="relative overflow-hidden">
+-        <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_80%_70%_at_75%_10%,#fde9d6_0%,#fbeee3_35%,#fdf8f2_70%)]" />
+-        <div aria-hidden="true" className="absolute -right-24 -top-24 h-[28rem] w-[28rem] rounded-full bg-[#f8dccf]/50 blur-3xl" />
+-        <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-5 pb-16 pt-14 sm:px-8 md:grid-cols-[1.05fr_.95fr] md:pb-24 md:pt-20">
+-          <div className="space-y-7">
+-            <p className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-[#b48f6a]">
+-              <span lang="ko" className="text-sm tracking-[0.18em]">햇빛</span>
+-              <span aria-hidden="true" className="h-px w-8 bg-[#d9bf9c]" />
+-              Korean for sunlight
+-            </p>
+-            <h1 className="text-[2.7rem] leading-[1.05] text-[#4a3a33] sm:text-6xl">
+-              Skin that looks like<br />
+-              <em className="text-[#b9806f]">morning light.</em>
+-            </h1>
+-            <p className="max-w-md text-[1.05rem] leading-8 text-[#6b5850]">
+-              Haebit is gentle, Korean-inspired skincare built around a few beautiful steps. It starts with our copper peptide serum for smoother, firmer-looking, radiant skin.
+-            </p>
+-            <div className="flex flex-wrap items-center gap-4">
+-              <Link href="/skincare/ghk-cu-serum" className="rounded-full bg-[#4a3a33] px-7 py-3.5 text-sm font-semibold text-[#fdf8f2] transition hover:bg-[#5d4a41]">
+-                Shop the serum · ${ghkSerum.price.toFixed(2)}
+-              </Link>
+-              <Link href="#ritual" className="text-sm text-[#6b5850] underline decoration-[#d8bfa3] underline-offset-4 hover:text-[#4a3a33]">See the ritual</Link>
+-            </div>
+-          </div>
+-          <Link href="/skincare/ghk-cu-serum" className="group relative mx-auto block w-full max-w-md">
+-            <div className="absolute inset-6 rounded-[2.5rem] bg-[#f4d9d4]" aria-hidden="true" />
+-            <div className="relative overflow-hidden rounded-[2.5rem] border border-white/70 bg-gradient-to-b from-[#fffaf5] to-[#f6e7dd] p-8 shadow-[0_30px_80px_-40px_rgba(122,84,64,.45)]">
+-              <img src={ghkSerum.image} alt="GHK-Cu Intensive Serum, 30 mL glass dropper bottle" width={900} height={900} className="mx-auto aspect-[4/5] w-full object-contain transition duration-500 group-hover:scale-[1.02]" />
+-            </div>
+-          </Link>
+-        </div>
+-      </section>
+-
+-      {/* Quick reasons */}
+-      <section className="border-y border-[#ecdccb] bg-white/60">
+-        <div className="mx-auto grid max-w-6xl gap-6 px-5 py-8 text-center text-sm text-[#6b5850] sm:grid-cols-3 sm:px-8">
+-          <p><span className="haebit-serif block text-lg text-[#4a3a33]">Copper peptides</span>GHK-Cu with niacinamide</p>
+-          <p><span className="haebit-serif block text-lg text-[#4a3a33]">Lightweight drops</span>Layers under your moisturizer</p>
+-          <p><span className="haebit-serif block text-lg text-[#4a3a33]">Fragrance-free</span>For a calm, simple routine</p>
+-        </div>
+-      </section>
+-
+-      {/* Ritual */}
+-      <section id="ritual" className="scroll-mt-24">
+-        <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
+-          <div className="mb-12 max-w-xl space-y-3">
+-            <p className="text-xs uppercase tracking-[0.28em] text-[#b48f6a]">The Haebit ritual</p>
+-            <h2 className="text-4xl leading-tight">Three gentle steps, morning and night.</h2>
+-          </div>
+-          <ol className="grid gap-5 md:grid-cols-3">
+-            {ritual.map(item => (
+-              <li key={item.step} className="rounded-[1.75rem] border border-[#ecdccb] bg-white/70 p-7">
+-                <p className="haebit-serif text-3xl text-[#c9a46a]">{item.step}</p>
+-                <h3 className="mt-4 text-2xl">{item.title}</h3>
+-                <p className="mt-2 leading-7 text-[#6b5850]">{item.body}</p>
+-              </li>
+-            ))}
+-          </ol>
+-        </div>
+-      </section>
+-
+-      {/* Coming soon */}
+-      <section id="coming-soon" className="scroll-mt-24 bg-[#f8efe5]">
+-        <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
+-          <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
+-            <div className="max-w-xl space-y-3">
+-              <p className="text-xs uppercase tracking-[0.28em] text-[#b48f6a]">Coming to Haebit</p>
+-              <h2 className="text-4xl leading-tight">A full Korean-inspired routine, one step at a time.</h2>
+-            </div>
+-            <SunMark className="h-10 w-10 text-[#c9a46a]" />
+-          </div>
+-          <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+-            {comingSoon.map(item => (
+-              <li key={item.name} className={`${item.tint} flex min-h-44 flex-col justify-between rounded-[1.75rem] border border-white/80 p-6`}>
+-                <span className="w-fit rounded-full bg-white/80 px-3 py-1 text-[0.7rem] uppercase tracking-[0.18em] text-[#9b857a]">Coming soon</span>
+-                <div>
+-                  <h3 className="text-xl">{item.name}</h3>
+-                  <p className="mt-1 text-sm text-[#6b5850]">{item.note}</p>
+-                </div>
+-              </li>
+-            ))}
+-          </ul>
+-        </div>
+-      </section>
+-
+-      {/* Closing CTA */}
+-      <section className="mx-auto max-w-3xl px-5 py-20 text-center sm:px-8">
+-        <SunMark className="mx-auto h-10 w-10 text-[#c9a46a]" />
+-        <h2 className="mt-5 text-4xl leading-tight">Begin with the serum.</h2>
+-        <p className="mx-auto mt-4 max-w-md leading-8 text-[#6b5850]">30 mL of lightweight copper peptide drops for smoother, firmer-looking skin and a soft, rested glow.</p>
+-        <Link href="/skincare/ghk-cu-serum" className="mt-8 inline-block rounded-full bg-[#4a3a33] px-8 py-3.5 text-sm font-semibold text-[#fdf8f2] transition hover:bg-[#5d4a41]">
+-          Shop GHK-Cu Intensive Serum
+-        </Link>
+-      </section>
+-    </main>
+-  );
+-}
+diff --git a/src/app/skincare/terms/page.tsx b/src/app/skincare/terms/page.tsx
+deleted file mode 100644
+index 93a8f6d..0000000
+--- a/src/app/skincare/terms/page.tsx
++++ /dev/null
+@@ -1,33 +0,0 @@
+-import type { Metadata } from "next";
+-import Link from "next/link";
+-
+-export const metadata: Metadata = {
+-  title: { absolute: "Shipping, returns and terms · Haebit" },
+-  description: "Haebit purchase terms, shipping costs and help with damaged or incorrect orders.",
+-  alternates: { canonical: "/skincare/terms" },
+-};
+-
+-const sections = [
+-  ["The product", "GHK-Cu Intensive Serum is a topical cosmetic for external use. Follow the directions on the label."],
+-  ["Price", "The serum is $69.99 per 30 mL bottle before discounts and shipping. Review your order total and shipping before you pay. Orders are processed after payment clears."],
+-  ["Shipping", "Standard ground shipping is $25, and free on orders of $200 or more. Haebit orders ship from the US and are sold and shipped by Lion Elite Wellness."],
+-  ["Damaged or incorrect items", "Tell us within 7 days of delivery. Email info@lionelitewellness.com with your order number and photos of the package and product, and we'll review a replacement or refund."],
+-  ["Returns and other questions", "For a return request or any other question about your order, email info@lionelitewellness.com with your order number."],
+-];
+-
+-export default function SkincareTerms() {
+-  return (
+-    <main className="mx-auto max-w-3xl px-5 py-14 sm:px-8 sm:py-20">
+-      <Link href="/skincare/ghk-cu-serum" className="text-sm text-[#9b857a] hover:text-[#4a3a33]">← Back to the serum</Link>
+-      <h1 className="mt-6 text-4xl leading-tight sm:text-5xl">Shipping, returns and terms</h1>
+-      <div className="mt-10 space-y-4">
+-        {sections.map(([title, body]) => (
+-          <section key={title} className="rounded-[1.5rem] border border-[#ecdccb] bg-white/70 p-6">
+-            <h2 className="text-xl">{title}</h2>
+-            <p className="mt-2 leading-7 text-[#6b5850]">{body}</p>
+-          </section>
+-        ))}
+-      </div>
+-    </main>
+-  );
+-}
+diff --git a/src/components/CartSidebar.tsx b/src/components/CartSidebar.tsx
+index af98bd6..65d023c 100644
+--- a/src/components/CartSidebar.tsx
++++ b/src/components/CartSidebar.tsx
+@@ -14,6 +14,8 @@ import { FREE_SHIPPING_THRESHOLD, priceCart, type ShippingId } from "@/lib/prici
+ import { usePromoClock, CountdownDigits } from "@/components/PromoCountdown";
+ import { useState, useMemo, useEffect } from "react";
+ import StripePayment from "@/components/StripePayment";
++import { usePathname } from "next/navigation";
++import { trackBeginCheckout } from "@/lib/haebit/analytics";
+ 
+ type CheckoutStep = "cart" | "billing" | "payment";
+ 
+@@ -37,10 +39,16 @@ export function CartSidebar() {
+ 
+ 
+   const hasResearchItems = items.some(item => item.peptide.id !== "ghk-cu-serum");
++  // On Haebit pages the same drawer and the same server-priced checkout are used, re-skinned in Haebit's
++  // palette (app/haebit/haebit.css, .haebit-checkout) and with research-only offers hidden from a
++  // skincare-only bag.
++  const pathname = usePathname();
++  const isHaebit = pathname?.startsWith("/haebit") ?? false;
++  const haebitOnly = isHaebit && !hasResearchItems;
+   const checkoutTerms = hasResearchItems
+     ? "I confirm I am at least 18 years old and a qualified researcher purchasing solely for lawful laboratory or analytical research. These materials are not for human or veterinary use."
+-    : "I agree to the skincare purchase terms. This serum is a topical cosmetic for external use only.";
+-  const termsUrl = hasResearchItems ? "/terms" : "/skincare/terms";
++    : "This serum is a topical cosmetic for external use only.";
++  const termsUrl = hasResearchItems ? "/terms" : "/haebit/terms";
+   const [agreedToTerms, setAgreedToTerms] = useState(false);
+   const [step, setStep]                   = useState<CheckoutStep>("cart");
+   const [copied, setCopied]               = useState<string | null>(null);
+@@ -326,7 +334,7 @@ export function CartSidebar() {
+           <motion.div
+             initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }}
+             transition={{ type: "spring", damping: 25, stiffness: 200 }}
+-            className="fixed right-0 top-0 h-dvh w-full max-w-md bg-[#0a0a0a] border-l border-[#2a2520] z-50 flex flex-col min-h-0 overscroll-contain"
++            className={`fixed right-0 top-0 h-dvh w-full max-w-md bg-[#0a0a0a] border-l border-[#2a2520] z-50 flex flex-col min-h-0 overscroll-contain${isHaebit ? " haebit-checkout" : ""}`}
+           >
+             <div className="flex items-center justify-between p-6 border-b border-[#2a2520] flex-shrink-0">
+               <div className="flex items-center gap-3">
+@@ -336,7 +344,7 @@ export function CartSidebar() {
+                   </button>
+                 )}
+                 <ShoppingBag className="w-6 h-6 text-[#c9a94e]" />
+-                <h2 className="text-xl font-display font-bold text-[#f5e6c8]">{stepLabel[step]}</h2>
++                <h2 className="text-xl font-display font-bold text-[#f5e6c8]">{isHaebit && step === "cart" ? "Your Bag" : stepLabel[step]}</h2>
+                 {step === "cart" && (
+                   <span className="px-2 py-0.5 text-xs bg-[#c9a94e]/10 text-[#c9a94e] rounded-full border border-[#c9a94e]/20">
+                     {items.length} {items.length === 1 ? "item" : "items"}
+@@ -366,14 +374,14 @@ export function CartSidebar() {
+                   {items.length === 0 ? (
+                     <div className="flex flex-col items-center justify-center h-full text-center">
+                       <ShoppingBag className="w-16 h-16 text-[#2a2520] mb-4" />
+-                      <p className="text-[#c8b99a] font-body">Your cart is empty</p>
++                      <p className="text-[#c8b99a] font-body">{isHaebit ? "Your bag is empty" : "Your cart is empty"}</p>
+                       <p className="text-[#a0a0a0] text-sm font-body mt-1">Add products to get started</p>
+                     </div>
+                   ) : (
+                     <div className="space-y-4">
+                       <div className="bg-gradient-to-r from-[#111111] to-[#0f0e0a] border border-[#c9a94e]/15 rounded-xl p-4">
+                         <div className="flex items-center justify-between mb-2">
+-                          <p className="text-[10px] text-[#c9a94e] uppercase tracking-widest font-semibold">🎯 Rewards</p>
++                          <p className="text-[10px] text-[#c9a94e] uppercase tracking-widest font-semibold">{isHaebit ? "Free shipping" : "🎯 Rewards"}</p>
+                           <p className="text-xs text-[#c8b99a] font-body">${totalPrice.toFixed(2)}</p>
+                         </div>
+                         <div className="relative h-2 bg-[#1a1a1a] rounded-full overflow-hidden mb-3">
+@@ -424,7 +432,7 @@ export function CartSidebar() {
+                     {/* Deliberately outside the collapsible "Discount & Details"
+                         section: a live offer the customer has already earned (or
+                         is one vial away from) must not be hidden behind a "+". */}
+-                    {promoActive && (
++                    {promoActive && !haebitOnly && (
+                       <div className="rounded-xl border border-[#c9a94e]/40 bg-gradient-to-br from-[#1a1508] to-[#12100a] px-4 py-3 space-y-2">
+                         <div className="flex items-center justify-between gap-3 flex-wrap">
+                           <span className="text-xs font-bold uppercase tracking-wider text-[#c9a94e]">
+@@ -501,15 +509,15 @@ export function CartSidebar() {
+                         <label className="flex items-start gap-3 cursor-pointer">
+                           <input type="checkbox" checked={agreedToTerms} onChange={(e) => setAgreedToTerms(e.target.checked)} className="mt-1 w-4 h-4 rounded border-[#2a2520] bg-[#111111] text-[#c9a94e] focus:ring-[#c9a94e] focus:ring-offset-0" />
+                           <span className="text-xs text-[#c8b99a] font-body leading-relaxed">
+-                            I agree to the Lion Elite Wellness{" "}<a href={termsUrl} className="text-[#c9a94e] hover:underline">{hasResearchItems ? "research terms" : "skincare terms"}</a>.{" "}
++                            I agree to the {haebitOnly ? "Haebit" : "Lion Elite Wellness"}{" "}<a href={termsUrl} className="text-[#c9a94e] hover:underline">{hasResearchItems ? "research terms" : "skincare terms"}</a>.{" "}
+                             {checkoutTerms}{" "}<span className="text-[#c9a94e]">*</span>
+                           </span>
+                         </label>
+ 
+                         {groundIsFree ? (
+-                          <div className="flex items-center gap-2 px-3 py-2 bg-green-500/10 border border-green-500/30 rounded-xl"><span className="text-green-400 text-sm">🚚</span><p className="text-xs text-green-400 font-semibold">You qualify for free ground shipping!</p></div>
++                          <div className="flex items-center gap-2 px-3 py-2 bg-green-500/10 border border-green-500/30 rounded-xl">{!isHaebit && <span className="text-green-400 text-sm">🚚</span>}<p className="text-xs text-green-400 font-semibold">You qualify for free ground shipping!</p></div>
+                         ) : (
+-                          <div className="flex items-center gap-2 px-3 py-2 bg-[#111111] border border-[#2a2520] rounded-xl"><span className="text-[#c9a94e] text-sm">🚚</span><p className="text-xs text-[#c8b99a]">Add <span className="text-[#c9a94e] font-semibold">${(FREE_SHIPPING_THRESHOLD - shippingBasis).toFixed(2)}</span> more for free ground shipping</p></div>
++                          <div className="flex items-center gap-2 px-3 py-2 bg-[#111111] border border-[#2a2520] rounded-xl">{!isHaebit && <span className="text-[#c9a94e] text-sm">🚚</span>}<p className="text-xs text-[#c8b99a]">Add <span className="text-[#c9a94e] font-semibold">${(FREE_SHIPPING_THRESHOLD - shippingBasis).toFixed(2)}</span> more for free ground shipping</p></div>
+                         )}
+                       </div>
+                     )}
+@@ -544,7 +552,7 @@ export function CartSidebar() {
+                       </div>
+                     )}
+ 
+-                    <button onClick={() => setStep("billing")} disabled={!agreedToTerms} className={`w-full py-4 rounded-xl font-semibold flex items-center justify-center gap-2 transition-all ${agreedToTerms ? "bg-gradient-to-r from-[#c9a94e] to-[#d4b878] text-[#0a0a0a] hover:from-[#d4b878] hover:to-[#f5e6c8]" : "bg-[#2a2520] text-[#a0a0a0] cursor-not-allowed"}`}>Continue to Billing</button>
++                    <button onClick={() => { if (isHaebit) trackBeginCheckout(items.map(i => ({ id: i.peptide.id, name: i.peptide.name, price: i.peptide.price, quantity: i.quantity }))); setStep("billing"); }} disabled={!agreedToTerms} className={`w-full py-4 rounded-xl font-semibold flex items-center justify-center gap-2 transition-all ${agreedToTerms ? "bg-gradient-to-r from-[#c9a94e] to-[#d4b878] text-[#0a0a0a] hover:from-[#d4b878] hover:to-[#f5e6c8]" : "bg-[#2a2520] text-[#a0a0a0] cursor-not-allowed"}`}>Continue to Billing</button>
+                   </div>
+                 )}
+               </>
+diff --git a/src/components/Footer.tsx b/src/components/Footer.tsx
+index 22335df..85be880 100644
+--- a/src/components/Footer.tsx
++++ b/src/components/Footer.tsx
+@@ -23,7 +23,7 @@ export function Footer() {
+               <li><Link href="/research#star-peptides" className={linkClass}>Star Peptides</Link></li>
+               <li><Link href="/research#products" className={linkClass}>All Peptides</Link></li>
+               <li><Link href="/coa" className={linkClass}>COA Library</Link></li>
+-              <li><Link href="/skincare/ghk-cu-serum" className={linkClass}>Skincare</Link></li>
++              <li><Link href="/haebit" className={linkClass}>Skincare</Link></li>
+               <li><Link href="/rep" className={linkClass}>Rep Portal</Link></li>
+             </ul>
+           </div>
+diff --git a/src/components/SiteSchemas.tsx b/src/components/SiteSchemas.tsx
+index 5e2cc01..8d5c437 100644
+--- a/src/components/SiteSchemas.tsx
++++ b/src/components/SiteSchemas.tsx
+@@ -2,8 +2,8 @@
+ 
+ import { usePathname } from "next/navigation";
+ 
+-// Store-wide structured data describes the research catalog, so it is left off the Haebit skincare pages.
+-// Kept in this client module (not passed as props) so the text never lands in /skincare page HTML.
++// Store-wide structured data describes the research catalog, so it is left off the Haebit pages.
++// Kept in this client module (not passed as props) so the text never lands in /haebit page HTML.
+ const organizationSchema = {
+   "@context": "https://schema.org",
+   "@type": "Organization",
+@@ -34,7 +34,7 @@ const websiteSchema = {
+ 
+ export function SiteSchemas() {
+   const pathname = usePathname();
+-  if (pathname?.startsWith("/skincare")) return null;
++  if (pathname?.startsWith("/haebit") || pathname?.startsWith("/skincare")) return null;
+   return (
+     <>
+       <script id="lew-organization-schema" type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }} />
+diff --git a/src/components/haebit/HaebitFooter.tsx b/src/components/haebit/HaebitFooter.tsx
+new file mode 100644
+index 0000000..211d291
+--- /dev/null
++++ b/src/components/haebit/HaebitFooter.tsx
+@@ -0,0 +1,53 @@
++import Link from "next/link";
++import { HAEBIT_BASE, SUPPORT_EMAIL, socialLinks, storeLinks, availableProducts, productHref } from "@/lib/haebit/catalog";
++import { SunMark } from "./SunMark";
++
++function LinkOrSoon({ label, href }: { label: string; href: string }) {
++  return href ? (
++    <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center hover:text-[color:var(--hb-ink)]">{label}</a>
++  ) : (
++    <span className="inline-flex min-h-11 items-center gap-2">{label}<span className="hb-t14 rounded-full bg-[color:var(--hb-cream)] px-2 text-[color:var(--hb-muted)]">soon</span></span>
++  );
++}
++
++export function HaebitFooter() {
++  const heading = "hb-t14 mb-2 font-semibold uppercase tracking-[0.08em] text-[color:var(--hb-ink)]";
++  return (
++    <footer className="border-t border-[color:var(--hb-line)] bg-[color:var(--hb-shell)] text-[color:var(--hb-muted)]">
++      <div className="mx-auto grid max-w-7xl gap-12 px-5 py-16 md:grid-cols-3 lg:grid-cols-[1.4fr_1fr_1fr_1fr] md:px-10 md:py-24">
++        <div className="max-w-xs space-y-4 md:col-span-3 lg:col-span-1">
++          <Link href={HAEBIT_BASE} className="inline-flex min-h-11 items-center gap-2.5 text-[color:var(--hb-ink)]" aria-label="Haebit home">
++            <SunMark className="h-7 w-7 text-[color:var(--hb-accent-text)]" />
++            <span className="hb-serif text-[1.75rem] leading-none tracking-[-0.02em]">Haebit</span>
++          </Link>
++          <p className="hb-t16">Haebit (햇빛) means sunlight in Korean. A few gentle steps for skin that looks rested and bright.</p>
++        </div>
++
++        <nav aria-label="Shop" className="hb-t16 flex flex-col">
++          <p className={heading}>Shop</p>
++          {availableProducts.map(p => (
++            <Link key={p.slug} href={productHref(p)} className="inline-flex min-h-11 items-center hover:text-[color:var(--hb-ink)]">{p.name}</Link>
++          ))}
++          {storeLinks.map(l => <LinkOrSoon key={l.label} {...l} />)}
++        </nav>
++
++        <nav aria-label="Help" className="hb-t16 flex flex-col">
++          <p className={heading}>Help</p>
++          <Link href={`${HAEBIT_BASE}/terms#shipping`} className="inline-flex min-h-11 items-center hover:text-[color:var(--hb-ink)]">Shipping</Link>
++          <Link href={`${HAEBIT_BASE}/terms#returns`} className="inline-flex min-h-11 items-center hover:text-[color:var(--hb-ink)]">Returns</Link>
++          <a href={`mailto:${SUPPORT_EMAIL}?subject=Haebit%20order`} className="inline-flex min-h-11 items-center hover:text-[color:var(--hb-ink)]">Contact us</a>
++        </nav>
++
++        <nav aria-label="Social" className="hb-t16 flex flex-col">
++          <p className={heading}>Follow</p>
++          {socialLinks.map(l => <LinkOrSoon key={l.label} {...l} />)}
++        </nav>
++      </div>
++      <div className="border-t border-[color:var(--hb-line)]">
++        <p className="hb-t14 mx-auto max-w-7xl px-5 py-6 md:px-10">
++          © {new Date().getFullYear()} Haebit. Cosmetic products for external use. Sold and shipped from the US by Lion Elite Wellness.
++        </p>
++      </div>
++    </footer>
++  );
++}
+diff --git a/src/components/haebit/HaebitHeader.tsx b/src/components/haebit/HaebitHeader.tsx
+index ed01c03..86b38c0 100644
+--- a/src/components/haebit/HaebitHeader.tsx
++++ b/src/components/haebit/HaebitHeader.tsx
+@@ -2,31 +2,52 @@
+ 
+ import Link from "next/link";
+ import { useCart } from "@/lib/cartContext";
++import { HAEBIT_BASE, shipping } from "@/lib/haebit/catalog";
+ import { SunMark } from "./SunMark";
+ 
++const nav = [
++  { href: `${HAEBIT_BASE}#shop`, label: "Shop" },
++  { href: `${HAEBIT_BASE}#routine`, label: "Routine" },
++  { href: `${HAEBIT_BASE}#story`, label: "Our story" },
++];
++
+ export function HaebitHeader() {
+   const { setIsOpen, totalItems } = useCart();
+   return (
+-    <header className="sticky top-0 z-30 border-b border-[#ecdccb]/80 bg-[#fdf8f2]/85 backdrop-blur-md">
+-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+-        <Link href="/skincare" className="group flex items-center gap-2.5" aria-label="Haebit home">
+-          <SunMark className="h-7 w-7 text-[#c9a46a]" />
+-          <span className="haebit-serif text-[1.65rem] leading-none tracking-[-0.01em] text-[#4a3a33]">Haebit</span>
+-          <span className="hidden text-xs tracking-[0.2em] text-[#b48f6a] sm:inline" lang="ko">햇빛</span>
+-        </Link>
+-        <nav aria-label="Haebit" className="flex items-center gap-5 text-[0.82rem] text-[#6b5850] sm:gap-8">
+-          <Link href="/skincare/ghk-cu-serum" className="hover:text-[#4a3a33]">Shop</Link>
+-          <Link href="/skincare#ritual" className="hidden hover:text-[#4a3a33] sm:inline">The ritual</Link>
+-          <Link href="/skincare#coming-soon" className="hidden hover:text-[#4a3a33] sm:inline">Coming soon</Link>
+-          <button
+-            type="button"
+-            onClick={() => setIsOpen(true)}
+-            className="rounded-full border border-[#e3cdb5] bg-white/70 px-4 py-1.5 text-[#4a3a33] transition hover:border-[#c9a46a]"
+-          >
+-            Bag{totalItems > 0 ? ` (${totalItems})` : ""}
+-          </button>
+-        </nav>
++    <>
++      <div className="bg-[color:var(--hb-ink)] text-[color:var(--hb-cream)]">
++        <p className="hb-t14 mx-auto max-w-7xl px-5 py-2 text-center">
++          Free US shipping on orders of ${shipping.freeThreshold}+
++        </p>
+       </div>
+-    </header>
++      <header className="sticky top-0 z-30 border-b border-[color:var(--hb-line)] bg-[color:var(--hb-cream)]/90 backdrop-blur-md">
++        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5 md:h-[4.5rem] md:px-10">
++          <Link href={HAEBIT_BASE} className="flex min-h-11 items-center gap-2.5" aria-label="Haebit home">
++            <SunMark className="h-7 w-7 text-[color:var(--hb-accent-text)]" />
++            <span className="hb-serif text-[1.75rem] leading-none tracking-[-0.02em]">Haebit</span>
++          </Link>
++          <nav aria-label="Haebit" className="flex items-center gap-1 md:gap-2">
++            {nav.map((item, i) => (
++              <Link
++                key={item.href}
++                href={item.href}
++                className={`hb-t16 min-h-11 items-center rounded-full px-3 text-[color:var(--hb-muted)] transition-colors duration-150 ease-out hover:text-[color:var(--hb-ink)] md:px-4 ${i === 0 ? "inline-flex" : "hidden md:inline-flex"}`}
++              >
++                {item.label}
++              </Link>
++            ))}
++            <button
++              type="button"
++              onClick={() => setIsOpen(true)}
++              className="hb-t16 ml-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[color:var(--hb-ink)] px-4 font-semibold transition-colors duration-200 ease-out hover:bg-[color:var(--hb-ink)] hover:text-[color:var(--hb-cream)]"
++              aria-label={`Bag, ${totalItems} ${totalItems === 1 ? "item" : "items"}`}
++            >
++              Bag
++              <span className="tabular-nums">{totalItems}</span>
++            </button>
++          </nav>
++        </div>
++      </header>
++    </>
+   );
+ }
+diff --git a/src/components/haebit/ProductCard.tsx b/src/components/haebit/ProductCard.tsx
+new file mode 100644
+index 0000000..b40d8b4
+--- /dev/null
++++ b/src/components/haebit/ProductCard.tsx
+@@ -0,0 +1,58 @@
++import Link from "next/link";
++import { HAEBIT_BASE, productHref, type HaebitProduct } from "@/lib/haebit/catalog";
++import { QuickAdd } from "./QuickAdd";
++import { Vessel } from "./Vessel";
++
++// Glossier-style card: warm tile, name and price always visible, one clear add button.
++export function ProductCard({ product, priority = false }: { product: HaebitProduct; priority?: boolean }) {
++  const live = product.status === "available" && product.cartProduct;
++
++  const tile = (
++    <div className="relative flex aspect-[4/5] items-center justify-center overflow-hidden rounded-[1.5rem]" style={{ backgroundColor: product.tint }}>
++      {live && product.image ? (
++        <img
++          src={product.image.src}
++          alt={product.image.alt}
++          width={product.image.width}
++          height={product.image.height}
++          loading={priority ? "eager" : "lazy"}
++          decoding="async"
++          className="h-[82%] w-auto object-contain drop-shadow-[0_24px_30px_rgba(90,55,35,0.18)] transition-transform duration-300 ease-out group-hover:scale-[1.03]"
++        />
++      ) : (
++        <Vessel shape={product.vessel} className="h-[70%] w-auto text-[color:var(--hb-muted)]" />
++      )}
++      {!live && (
++        <span className="hb-t14 absolute left-4 top-4 rounded-full bg-white/85 px-3 py-1 text-[color:var(--hb-muted)]">Coming soon</span>
++      )}
++    </div>
++  );
++
++  return (
++    <article className="group flex flex-col">
++      {live ? (
++        <Link href={productHref(product)} className="block" aria-label={`${product.name}, view details`}>
++          {tile}
++        </Link>
++      ) : (
++        tile
++      )}
++      <div className="mt-4 flex flex-1 flex-col">
++        <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
++          <h3 className="hb-t20">
++            {live ? <Link href={productHref(product)} className="hover:text-[color:var(--hb-accent-text)]">{product.name}</Link> : product.name}
++          </h3>
++          {live && <p className="hb-t16 shrink-0 font-semibold tabular-nums">${product.cartProduct!.price.toFixed(2)}</p>}
++        </div>
++        <p className="hb-t14 mt-1 text-[color:var(--hb-muted)]">{product.tagline}</p>
++        <div className="mt-4 pt-0">
++          {live ? (
++            <QuickAdd product={product.cartProduct!} label="Add to bag" />
++          ) : (
++            <Link href={`${HAEBIT_BASE}#join`} className="hb-btn hb-btn-ghost w-full">Notify me</Link>
++          )}
++        </div>
++      </div>
++    </article>
++  );
++}
+diff --git a/src/components/haebit/ProductGallery.tsx b/src/components/haebit/ProductGallery.tsx
+new file mode 100644
+index 0000000..c12276a
+--- /dev/null
++++ b/src/components/haebit/ProductGallery.tsx
+@@ -0,0 +1,64 @@
++"use client";
++
++import { useState } from "react";
++import type { HaebitProduct } from "@/lib/haebit/catalog";
++
++// Frame 1 is the real product photo. Frame 2 is a drawn texture study, labelled as such, until real
++// texture photography exists. Add photos by extending `frames`.
++export function ProductGallery({ product }: { product: HaebitProduct }) {
++  const [active, setActive] = useState(0);
++  const frames = [
++    { key: "pack", label: "Bottle" },
++    { key: "texture", label: "Texture" },
++  ];
++
++  return (
++    <div>
++      <div className="relative aspect-[4/5] overflow-hidden rounded-[2rem]" style={{ backgroundColor: product.tint }}>
++        <div aria-hidden="true" className="absolute left-1/2 top-[14%] h-[72%] w-[92%] -translate-x-1/2 rounded-full bg-[radial-gradient(circle,#fbe3c9_0%,#f8d6bd_45%,rgba(246,221,208,0)_72%)]" />
++        {active === 0 && product.image && (
++          <img
++            src={product.image.src}
++            alt={product.image.alt}
++            width={product.image.width}
++            height={product.image.height}
++            fetchPriority="high"
++            className="hb-enter absolute bottom-[6%] left-1/2 h-[86%] w-auto -translate-x-1/2 object-contain drop-shadow-[0_40px_40px_rgba(90,55,35,0.22)]"
++          />
++        )}
++        {active === 1 && (
++          <figure className="hb-enter absolute inset-0 flex flex-col items-center justify-center">
++            <svg viewBox="0 0 200 200" className="h-[58%] w-auto" role="img" aria-label="Illustration of a clear, water-light serum drop">
++              <defs>
++                <radialGradient id="hb-drop" cx="38%" cy="58%" r="70%">
++                  <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
++                  <stop offset="55%" stopColor="#f3e2d6" stopOpacity="0.85" />
++                  <stop offset="100%" stopColor="#e7c6ae" stopOpacity="0.9" />
++                </radialGradient>
++              </defs>
++              <ellipse cx="100" cy="176" rx="46" ry="7" fill="#d9b59a" opacity="0.35" />
++              <path d="M100 18C100 18 46 92 46 128a54 54 0 0 0 108 0C154 92 100 18 100 18z" fill="url(#hb-drop)" stroke="#e2bfa5" strokeWidth="1.2" />
++              <ellipse cx="78" cy="118" rx="9" ry="20" fill="#fff" opacity="0.7" transform="rotate(-18 78 118)" />
++            </svg>
++            <figcaption className="hb-t14 mt-6 rounded-full bg-white/80 px-4 py-1.5 text-[color:var(--hb-muted)]">Water-light, sinks in fast · illustration</figcaption>
++          </figure>
++        )}
++        {product.size && <span className="hb-t14 absolute left-4 top-4 rounded-full bg-white/85 px-3 py-1 text-[color:var(--hb-muted)]">{product.size}</span>}
++      </div>
++      <div className="mt-4 flex gap-3" role="tablist" aria-label="Product images">
++        {frames.map((f, i) => (
++          <button
++            key={f.key}
++            type="button"
++            role="tab"
++            aria-selected={active === i}
++            onClick={() => setActive(i)}
++            className={`hb-t14 min-h-11 rounded-full border px-5 transition-colors duration-200 ease-out ${active === i ? "border-[color:var(--hb-ink)] bg-[color:var(--hb-ink)] text-[color:var(--hb-cream)]" : "border-[color:var(--hb-line)] text-[color:var(--hb-muted)] hover:border-[color:var(--hb-ink)]"}`}
++          >
++            {f.label}
++          </button>
++        ))}
++      </div>
++    </div>
++  );
++}
+diff --git a/src/components/haebit/PurchasePanel.tsx b/src/components/haebit/PurchasePanel.tsx
+new file mode 100644
+index 0000000..0fb6fdd
+--- /dev/null
++++ b/src/components/haebit/PurchasePanel.tsx
+@@ -0,0 +1,69 @@
++"use client";
++
++import { useEffect, useRef, useState } from "react";
++import { useCart } from "@/lib/cartContext";
++import type { Peptide } from "@/lib/peptideData";
++import { trackAddToCart, trackViewItem } from "@/lib/haebit/analytics";
++
++// Quantity + add to bag, and a sticky add-to-bag bar on phones once the main button scrolls away.
++export function PurchasePanel({ product }: { product: Peptide }) {
++  const [quantity, setQuantity] = useState(1);
++  const [added, setAdded] = useState(false);
++  const [showSticky, setShowSticky] = useState(false);
++  const mainButton = useRef<HTMLButtonElement>(null);
++  const { addItem } = useCart();
++
++  useEffect(() => {
++    trackViewItem({ id: product.id, name: product.name, price: product.price, quantity: 1 });
++  }, [product.id, product.name, product.price]);
++
++  useEffect(() => {
++    // Show the bar once the main button has scrolled up out of view.
++    const update = () => {
++      const el = mainButton.current;
++      if (el) setShowSticky(el.getBoundingClientRect().bottom < 0);
++    };
++    update();
++    window.addEventListener("scroll", update, { passive: true });
++    window.addEventListener("resize", update);
++    return () => {
++      window.removeEventListener("scroll", update);
++      window.removeEventListener("resize", update);
++    };
++  }, []);
++
++  const add = () => {
++    addItem(product, quantity);
++    trackAddToCart({ id: product.id, name: product.name, price: product.price, quantity });
++    setAdded(true);
++    window.setTimeout(() => setAdded(false), 1800);
++  };
++
++  const label = added ? "Added to bag" : `Add to bag · $${(product.price * quantity).toFixed(2)}`;
++
++  return (
++    <>
++      <div className="flex items-stretch gap-3">
++        <div className="flex items-center rounded-full border border-[color:var(--hb-line)] bg-white" role="group" aria-label="Quantity">
++          <button type="button" aria-label="Decrease quantity" onClick={() => setQuantity(q => Math.max(1, q - 1))} className="h-12 w-12 rounded-l-full text-xl text-[color:var(--hb-muted)] transition-colors hover:text-[color:var(--hb-ink)]">−</button>
++          <span className="hb-t16 w-6 text-center tabular-nums" aria-live="polite">{quantity}</span>
++          <button type="button" aria-label="Increase quantity" onClick={() => setQuantity(q => Math.min(10, q + 1))} className="h-12 w-12 rounded-r-full text-xl text-[color:var(--hb-muted)] transition-colors hover:text-[color:var(--hb-ink)]">+</button>
++        </div>
++        <button ref={mainButton} type="button" onClick={add} className="hb-btn hb-btn-primary flex-1" aria-live="polite">{label}</button>
++      </div>
++
++      <div
++        aria-hidden={!showSticky}
++        className={`fixed inset-x-0 bottom-0 z-30 border-t border-[color:var(--hb-line)] bg-[color:var(--hb-cream)]/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-md transition-transform duration-300 ease-out md:hidden ${showSticky ? "translate-y-0" : "translate-y-full"}`}
++      >
++        <div className="flex items-center gap-3">
++          <div className="min-w-0 flex-1">
++            <p className="hb-t14 truncate font-semibold">{product.name}</p>
++            <p className="hb-t14 text-[color:var(--hb-muted)] tabular-nums">${product.price.toFixed(2)}</p>
++          </div>
++          <button type="button" tabIndex={showSticky ? 0 : -1} onClick={add} className="hb-btn hb-btn-primary">{added ? "Added" : "Add to bag"}</button>
++        </div>
++      </div>
++    </>
++  );
++}
+diff --git a/src/components/haebit/QuickAdd.tsx b/src/components/haebit/QuickAdd.tsx
+new file mode 100644
+index 0000000..5ef5978
+--- /dev/null
++++ b/src/components/haebit/QuickAdd.tsx
+@@ -0,0 +1,35 @@
++"use client";
++
++import { useState } from "react";
++import { useCart } from "@/lib/cartContext";
++import type { Peptide } from "@/lib/peptideData";
++import { trackAddToCart } from "@/lib/haebit/analytics";
++
++/** Add-to-bag button. The price on it is only a label; the bag and checkout reprice from the server list. */
++export function QuickAdd({
++  product,
++  quantity = 1,
++  label,
++  className = "hb-btn hb-btn-primary w-full",
++}: {
++  product: Peptide;
++  quantity?: number;
++  label?: string;
++  className?: string;
++}) {
++  const { addItem } = useCart();
++  const [added, setAdded] = useState(false);
++
++  const add = () => {
++    addItem(product, quantity);
++    trackAddToCart({ id: product.id, name: product.name, price: product.price, quantity });
++    setAdded(true);
++    window.setTimeout(() => setAdded(false), 1800);
++  };
++
++  return (
++    <button type="button" onClick={add} className={className} aria-live="polite">
++      {added ? "Added to bag" : label ?? `Add to bag · $${(product.price * quantity).toFixed(2)}`}
++    </button>
++  );
++}
+diff --git a/src/components/haebit/RoutineBuilder.tsx b/src/components/haebit/RoutineBuilder.tsx
+new file mode 100644
+index 0000000..964f8e4
+--- /dev/null
++++ b/src/components/haebit/RoutineBuilder.tsx
+@@ -0,0 +1,91 @@
++"use client";
++
++import Link from "next/link";
++import { useState } from "react";
++import { useCart } from "@/lib/cartContext";
++import { productForStep, productHref, routineSteps } from "@/lib/haebit/catalog";
++import { trackAddToCart } from "@/lib/haebit/analytics";
++
++type Time = "am" | "pm";
++
++export function RoutineBuilder() {
++  const [time, setTime] = useState<Time>("am");
++  const [added, setAdded] = useState(false);
++  const { addItem } = useCart();
++
++  const steps = routineSteps.filter(s => s[time]);
++  const buyable = steps
++    .map(s => productForStep(s.id))
++    .filter((p): p is NonNullable<typeof p> => !!p && p.status === "available" && !!p.cartProduct);
++  const total = buyable.reduce((sum, p) => sum + p.cartProduct!.price, 0);
++
++  const addRoutine = () => {
++    buyable.forEach(p => {
++      addItem(p.cartProduct!, 1);
++      trackAddToCart({ id: p.cartProduct!.id, name: p.cartProduct!.name, price: p.cartProduct!.price, quantity: 1 });
++    });
++    setAdded(true);
++    window.setTimeout(() => setAdded(false), 1800);
++  };
++
++  return (
++    <div>
++      <div role="tablist" aria-label="Time of day" className="inline-flex rounded-full border border-[color:var(--hb-line)] bg-white p-1">
++        {(["am", "pm"] as Time[]).map(t => (
++          <button
++            key={t}
++            type="button"
++            role="tab"
++            aria-selected={time === t}
++            onClick={() => setTime(t)}
++            className={`hb-t14 min-h-11 rounded-full px-5 font-semibold transition-colors duration-200 ease-out ${time === t ? "bg-[color:var(--hb-ink)] text-[color:var(--hb-cream)]" : "text-[color:var(--hb-muted)] hover:text-[color:var(--hb-ink)]"}`}
++          >
++            {t === "am" ? "Morning" : "Evening"}
++          </button>
++        ))}
++      </div>
++
++      <ol className="mt-8 divide-y divide-[color:var(--hb-line)] border-y border-[color:var(--hb-line)]">
++        {steps.map((step, i) => {
++          const product = productForStep(step.id);
++          const live = product && product.status === "available" && product.cartProduct;
++          return (
++            <li key={step.id} className="grid grid-cols-[2.5rem_1fr] items-center gap-x-4 gap-y-2 py-5 lg:grid-cols-[3rem_9rem_1fr_auto] lg:gap-x-8">
++              <span className="hb-serif hb-t20 text-[color:var(--hb-accent-text)] tabular-nums">{String(i + 1).padStart(2, "0")}</span>
++              <div>
++                <p className="hb-t20 hb-serif">{step.label}</p>
++                <p className="hb-t14 text-[color:var(--hb-muted)] lg:hidden">{step.note}</p>
++              </div>
++              <div className="col-start-2 lg:col-start-auto">
++                {live ? (
++                  <Link href={productHref(product)} className="hb-t16 inline-flex min-h-11 items-center font-semibold hover:text-[color:var(--hb-accent-text)]">{product.name}</Link>
++                ) : product ? (
++                  <p className="hb-t16">{product.name} <span className="hb-t14 ml-1 rounded-full bg-[color:var(--hb-shell)] px-2.5 py-0.5 text-[color:var(--hb-muted)]">Coming soon</span></p>
++                ) : (
++                  <p className="hb-t16 text-[color:var(--hb-muted)]">{step.fallback}</p>
++                )}
++                <p className="hb-t14 hidden text-[color:var(--hb-muted)] lg:block">{step.note}</p>
++              </div>
++              <p className="hb-t16 col-start-2 font-semibold tabular-nums lg:col-start-auto lg:text-right">
++                {live ? `$${product.cartProduct!.price.toFixed(2)}` : ""}
++              </p>
++            </li>
++          );
++        })}
++      </ol>
++
++      <div className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
++        <p className="hb-t14 max-w-md text-[color:var(--hb-muted)]">
++          {buyable.length === 1
++            ? "The serum is ready today. Each step joins as it launches, with a set price for the full routine."
++            : "Add every available step in one tap."}
++        </p>
++        {buyable.length > 0 && (
++          <button type="button" onClick={addRoutine} className="hb-btn hb-btn-primary w-full sm:w-auto" aria-live="polite">
++            {added ? "Added to bag" : buyable.length === 1 ? `Start with the serum · $${total.toFixed(2)}` : `Add routine · $${total.toFixed(2)}`}
++          </button>
++        )}
++      </div>
++    </div>
++  );
++}
+diff --git a/src/components/haebit/SerumPurchase.tsx b/src/components/haebit/SerumPurchase.tsx
+deleted file mode 100644
+index 8b6cfc2..0000000
+--- a/src/components/haebit/SerumPurchase.tsx
++++ /dev/null
+@@ -1,38 +0,0 @@
+-"use client";
+-
+-import { useState } from "react";
+-import Link from "next/link";
+-import { useCart } from "@/lib/cartContext";
+-import { ghkSerum } from "@/lib/skincareProduct";
+-
+-export function SerumPurchase() {
+-  const [quantity, setQuantity] = useState(1);
+-  const [added, setAdded] = useState(false);
+-  const { addItem, setIsOpen } = useCart();
+-
+-  const add = () => {
+-    addItem(ghkSerum, quantity);
+-    setAdded(true);
+-    setIsOpen(true);
+-  };
+-
+-  return (
+-    <div className="space-y-5 rounded-[1.75rem] border border-[#ecdccb] bg-white/75 p-6">
+-      <div className="flex items-center gap-3">
+-        <div className="flex items-center rounded-full border border-[#e3cdb5] bg-white" role="group" aria-label="Quantity">
+-          <button type="button" aria-label="Decrease quantity" onClick={() => setQuantity(q => Math.max(1, q - 1))} className="h-12 w-11 rounded-l-full text-lg text-[#6b5850] hover:text-[#4a3a33]">−</button>
+-          <span className="w-8 text-center tabular-nums" aria-live="polite">{quantity}</span>
+-          <button type="button" aria-label="Increase quantity" onClick={() => setQuantity(q => Math.min(10, q + 1))} className="h-12 w-11 rounded-r-full text-lg text-[#6b5850] hover:text-[#4a3a33]">+</button>
+-        </div>
+-        <button type="button" onClick={add} className="h-12 flex-1 rounded-full bg-[#4a3a33] px-6 text-sm font-semibold tracking-wide text-[#fdf8f2] transition hover:bg-[#5d4a41]">
+-          Add to bag · ${(ghkSerum.price * quantity).toFixed(2)}
+-        </button>
+-      </div>
+-      {added && <p className="text-sm text-[#6b5850]" role="status">Added to your bag.</p>}
+-      <ul className="space-y-1.5 text-sm text-[#6b5850]">
+-        <li>Ground shipping is $25, free on orders of $200 or more.</li>
+-        <li>Shipped from the US. <Link href="/skincare/terms" className="underline decoration-[#d8bfa3] underline-offset-4 hover:text-[#4a3a33]">Shipping, returns and terms</Link></li>
+-      </ul>
+-    </div>
+-  );
+-}
+diff --git a/src/components/haebit/SignupForm.tsx b/src/components/haebit/SignupForm.tsx
+new file mode 100644
+index 0000000..3259cd3
+--- /dev/null
++++ b/src/components/haebit/SignupForm.tsx
+@@ -0,0 +1,78 @@
++"use client";
++
++import Link from "next/link";
++import { useId, useState } from "react";
++import { trackSignup } from "@/lib/haebit/analytics";
++import { HAEBIT_BASE } from "@/lib/haebit/catalog";
++
++type State = { kind: "idle" } | { kind: "sending" } | { kind: "done" } | { kind: "error"; message: string };
++
++export function SignupForm({ source = "home" }: { source?: string }) {
++  const id = useId();
++  const [email, setEmail] = useState("");
++  const [phone, setPhone] = useState("");
++  const [sms, setSms] = useState(false);
++  const [state, setState] = useState<State>({ kind: "idle" });
++
++  const submit = async (e: React.FormEvent) => {
++    e.preventDefault();
++    setState({ kind: "sending" });
++    try {
++      const res = await fetch("/api/haebit/subscribe", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ email, phone: sms ? phone : undefined, smsConsent: sms, source }),
++      });
++      const data = await res.json().catch(() => ({}));
++      if (!res.ok || !data.ok) {
++        setState({ kind: "error", message: data.error || "Please try again." });
++        return;
++      }
++      trackSignup(sms ? "email_sms" : "email");
++      setState({ kind: "done" });
++    } catch {
++      setState({ kind: "error", message: "Please check your connection and try again." });
++    }
++  };
++
++  if (state.kind === "done") {
++    return (
++      <p role="status" className="hb-t18 rounded-[1.25rem] bg-white px-6 py-5">
++        You&apos;re on the list. Look for a welcome note in your inbox.
++      </p>
++    );
++  }
++
++  const inputCls =
++    "hb-t16 min-h-12 w-full rounded-full border border-[color:var(--hb-line)] bg-white px-5 text-[color:var(--hb-ink)] placeholder:text-[#7a665b] transition-colors duration-200 ease-out focus:border-[color:var(--hb-ink)] focus:outline-none";
++
++  return (
++    <form onSubmit={submit} className="space-y-4" noValidate>
++      <div className="flex flex-col gap-3 sm:flex-row">
++        <label htmlFor={`${id}-email`} className="sr-only">Email address</label>
++        <input id={`${id}-email`} type="email" required autoComplete="email" inputMode="email" placeholder="Email address" value={email} onChange={e => setEmail(e.target.value)} className={inputCls} />
++        <button type="submit" disabled={state.kind === "sending"} className="hb-btn hb-btn-primary shrink-0 disabled:opacity-60">
++          {state.kind === "sending" ? "Joining…" : "Join"}
++        </button>
++      </div>
++
++      <label className="flex min-h-11 cursor-pointer items-start gap-3">
++        <input type="checkbox" checked={sms} onChange={e => setSms(e.target.checked)} className="mt-1 h-5 w-5 shrink-0 accent-[color:var(--hb-ink)]" />
++        <span className="hb-t14 text-[color:var(--hb-muted)]">Text me too</span>
++      </label>
++
++      {sms && (
++        <div className="space-y-3">
++          <label htmlFor={`${id}-phone`} className="sr-only">Mobile number</label>
++          <input id={`${id}-phone`} type="tel" autoComplete="tel-national" inputMode="tel" placeholder="Mobile number" value={phone} onChange={e => setPhone(e.target.value)} className={inputCls} />
++          <p className="hb-t14 text-[color:var(--hb-muted)]">
++            By ticking the box and joining, you agree to receive recurring automated marketing texts from Haebit at this number. Consent is not a condition of purchase. Message frequency varies. Message and data rates may apply. Reply STOP to cancel, HELP for help. See our <Link href={`${HAEBIT_BASE}/terms`} className="hb-link">terms</Link>.
++          </p>
++        </div>
++      )}
++
++      {state.kind === "error" && <p role="alert" className="hb-t14 text-[#9a2f1f]">{state.message}</p>}
++      <p className="hb-t14 text-[color:var(--hb-muted)]">Unsubscribe any time.</p>
++    </form>
++  );
++}
+diff --git a/src/components/haebit/Vessel.tsx b/src/components/haebit/Vessel.tsx
+new file mode 100644
+index 0000000..b620b85
+--- /dev/null
++++ b/src/components/haebit/Vessel.tsx
+@@ -0,0 +1,50 @@
++import type { VesselShape } from "@/lib/haebit/catalog";
++
++// Quiet line drawings of each pack shape, used for products with no photography yet. They read as
++// illustration, never as a product photo, so they can't be mistaken for the real pack.
++export function Vessel({ shape, className = "" }: { shape: VesselShape; className?: string }) {
++  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
++  return (
++    <svg viewBox="0 0 120 200" aria-hidden="true" className={className}>
++      {/* soft light behind the pack */}
++      <circle cx="60" cy="112" r="52" fill="#fff" opacity="0.45" />
++      {shape === "dropper" && (
++        <g {...common}>
++          <rect x="50" y="26" width="20" height="26" rx="10" />
++          <rect x="44" y="52" width="32" height="20" rx="3" />
++          <path d="M40 72h40v104a10 10 0 0 1-10 10H50a10 10 0 0 1-10-10z" />
++          <path d="M40 104h40M40 150h40" opacity=".5" />
++        </g>
++      )}
++      {shape === "tall-bottle" && (
++        <g {...common}>
++          <rect x="50" y="24" width="20" height="18" rx="3" />
++          <path d="M52 42h16v8c10 4 14 10 14 18v108a10 10 0 0 1-10 10H48a10 10 0 0 1-10-10V68c0-8 4-14 14-18z" />
++          <path d="M38 110h44M38 150h44" opacity=".5" />
++        </g>
++      )}
++      {shape === "jar" && (
++        <g {...common}>
++          <rect x="26" y="104" width="68" height="18" rx="5" />
++          <path d="M30 122h60v52a12 12 0 0 1-12 12H42a12 12 0 0 1-12-12z" />
++          <path d="M30 148h60" opacity=".5" />
++        </g>
++      )}
++      {shape === "tube" && (
++        <g {...common}>
++          <path d="M40 28h40l-4 128H44z" />
++          <rect x="46" y="156" width="28" height="30" rx="4" />
++          <path d="M42 60h36M43 100h34" opacity=".5" />
++        </g>
++      )}
++      {shape === "pump" && (
++        <g {...common}>
++          <path d="M60 22v20M60 22h18" />
++          <rect x="52" y="42" width="16" height="16" rx="2" />
++          <path d="M44 58h32v118a10 10 0 0 1-10 10H54a10 10 0 0 1-10-10z" />
++          <path d="M44 100h32M44 146h32" opacity=".5" />
++        </g>
++      )}
++    </svg>
++  );
++}
+diff --git a/src/lib/haebit/analytics.ts b/src/lib/haebit/analytics.ts
+new file mode 100644
+index 0000000..4673eb9
+--- /dev/null
++++ b/src/lib/haebit/analytics.ts
+@@ -0,0 +1,66 @@
++// Haebit commerce events, sent to GA4 (already on every page via the root layout) and to the TikTok
++// pixel when NEXT_PUBLIC_TIKTOK_PIXEL_ID is set. Every call is a no-op when a tracker isn't loaded, so
++// analytics can never break add-to-bag or checkout.
++
++type Gtag = (...args: unknown[]) => void;
++type Ttq = { track: (event: string, params?: Record<string, unknown>) => void };
++
++declare global {
++  interface Window {
++    gtag?: Gtag;
++    ttq?: Ttq;
++  }
++}
++
++export interface TrackedItem {
++  id: string;
++  name: string;
++  price: number;
++  quantity: number;
++}
++
++const BRAND = "Haebit";
++
++function send(gaEvent: string, gaParams: Record<string, unknown>, ttEvent: string | null, ttParams?: Record<string, unknown>) {
++  if (typeof window === "undefined") return;
++  try {
++    window.gtag?.("event", gaEvent, gaParams);
++  } catch {
++    /* analytics must never throw into the UI */
++  }
++  try {
++    if (ttEvent) window.ttq?.track(ttEvent, ttParams);
++  } catch {
++    /* same */
++  }
++}
++
++const value = (items: TrackedItem[]) => +items.reduce((sum, i) => sum + i.price * i.quantity, 0).toFixed(2);
++const gaItems = (items: TrackedItem[]) =>
++  items.map(i => ({ item_id: i.id, item_name: i.name, item_brand: BRAND, price: i.price, quantity: i.quantity }));
++const ttContents = (items: TrackedItem[]) =>
++  items.map(i => ({ content_id: i.id, content_name: i.name, price: i.price, quantity: i.quantity }));
++
++export function trackViewItem(item: TrackedItem) {
++  const items = [item];
++  send("view_item", { currency: "USD", value: value(items), items: gaItems(items) }, "ViewContent", {
++    contents: ttContents(items), content_type: "product", value: value(items), currency: "USD",
++  });
++}
++
++export function trackAddToCart(item: TrackedItem) {
++  const items = [item];
++  send("add_to_cart", { currency: "USD", value: value(items), items: gaItems(items) }, "AddToCart", {
++    contents: ttContents(items), content_type: "product", value: value(items), currency: "USD",
++  });
++}
++
++export function trackBeginCheckout(items: TrackedItem[]) {
++  send("begin_checkout", { currency: "USD", value: value(items), items: gaItems(items) }, "InitiateCheckout", {
++    contents: ttContents(items), content_type: "product", value: value(items), currency: "USD",
++  });
++}
++
++export function trackSignup(channel: "email" | "email_sms") {
++  send("generate_lead", { method: channel, brand: BRAND }, "Subscribe", { description: channel });
++}
+diff --git a/src/lib/haebit/catalog.ts b/src/lib/haebit/catalog.ts
+new file mode 100644
+index 0000000..167c60b
+--- /dev/null
++++ b/src/lib/haebit/catalog.ts
+@@ -0,0 +1,132 @@
++// Haebit catalog: the one place the Haebit pages read products, routine steps and store links from.
++//
++// Rules this file keeps:
++// - A product is buyable only when it has a cart product that lib/pricing.ts prices. The price shown is
++//   read from that product, so the page and the server charge cannot disagree. Checkout never trusts a
++//   browser price (lib/checkoutQuote.ts).
++// - Nothing here invents a price, a review, a rating or a sales rank. Planned products are "coming_soon"
++//   with no price and no buy button until the owner supplies real details.
++// - Copy is cosmetic only: hydrates, smooths, brightens the look of. No drug claims.
++
++import type { Peptide } from "../peptideData";
++import { ghkSerum } from "../skincareProduct";
++import { FREE_SHIPPING_THRESHOLD, BASE_GROUND_PRICE } from "../pricing";
++
++export const HAEBIT_BASE = "/haebit";
++
++export type RoutineStepId = "cleanse" | "tone" | "serum" | "moisturize" | "spf";
++export type VesselShape = "dropper" | "tall-bottle" | "jar" | "tube" | "pump";
++
++export interface HaebitProduct {
++  slug: string;
++  name: string;
++  /** The routine step this product fills, if any. */
++  step?: RoutineStepId;
++  /** One short benefit line for cards. */
++  tagline: string;
++  status: "available" | "coming_soon";
++  /** The priced catalog entry the cart and the server use. Only set for available products. */
++  cartProduct?: Peptide;
++  size?: string;
++  image?: { src: string; alt: string; width: number; height: number };
++  /** Background tint for the product tile, from the Haebit palette. */
++  tint: string;
++  vessel: VesselShape;
++  description?: string;
++  benefits?: string[];
++  howToUse?: string[];
++  keyIngredients?: { name: string; what: string }[];
++  whoFor?: string;
++  /** Full INCI list as printed on the pack. null until the owner supplies it. */
++  inci?: string | null;
++  cautions?: string;
++  storage?: string;
++  /** Shown on the product page while packaging and photography are still Lion Elite Beauty's. */
++  packagingNote?: string;
++}
++
++export const products: HaebitProduct[] = [
++  {
++    slug: "ghk-cu-serum",
++    name: "GHK-Cu Intensive Serum",
++    step: "serum",
++    tagline: "Copper peptide drops for a smooth, glowy look",
++    status: "available",
++    cartProduct: ghkSerum,
++    size: "30 mL / 1 fl oz",
++    image: { src: ghkSerum.image, alt: "GHK-Cu Intensive Serum in a 30 mL glass dropper bottle with a gold cap", width: 382, height: 1507 },
++    tint: "#F6DDD0",
++    vessel: "dropper",
++    description:
++      "A water-light serum with GHK-Cu (copper peptide), niacinamide and hyaluronic acid. It sinks in fast, layers under moisturizer, and leaves skin looking smoother, firmer and more even.",
++    benefits: ["Smoother-looking texture", "Firmer-looking skin", "Hydrated, soft feel", "More even-looking tone"],
++    howToUse: [
++      "Cleanse, then pat skin almost dry.",
++      "Press 2 to 3 drops into face and neck.",
++      "Follow with moisturizer. In the morning, finish with sunscreen.",
++    ],
++    keyIngredients: [
++      { name: "GHK-Cu (copper peptide)", what: "The heart of the formula, for skin that looks smoother and firmer." },
++      { name: "Niacinamide", what: "Helps skin tone look more even and bright." },
++      { name: "Hyaluronic acid and glycerin", what: "Hold water in the skin's surface so it feels plump and hydrated." },
++      { name: "Aloe vera", what: "A light, soothing base that feels fresh on skin." },
++    ],
++    whoFor:
++      "Anyone who wants one simple step for smoother, brighter-looking skin. It is light enough to wear under makeup. If your skin is sensitive, patch test on your inner arm first.",
++    inci: null,
++    cautions: "For external use only. Avoid the eye area. Stop use if irritation occurs. Keep out of reach of children.",
++    storage: "Keep refrigerated with the cap closed, as the label directs.",
++    packagingNote: "Ships in its original Lion Elite Beauty bottle while Haebit packaging is made.",
++  },
++  // Planned products from the Haebit launch kit. No prices, no buy buttons, no product pages yet.
++  { slug: "rice-glow-toner", name: "Rice Glow Toner", step: "tone", tagline: "Milky, soft hydration", status: "coming_soon", tint: "#EEE0CF", vessel: "tall-bottle" },
++  { slug: "collagen-jelly-cream", name: "Collagen Jelly Cream", step: "moisturize", tagline: "Bouncy daily moisture", status: "coming_soon", tint: "#F8E4D6", vessel: "jar" },
++  { slug: "overnight-gel-mask", name: "Overnight Gel Mask", tagline: "A calm, plush finish", status: "coming_soon", tint: "#F0DCCF", vessel: "jar" },
++  { slug: "smooth-skin-body-duo", name: "Smooth Skin Body Duo", tagline: "Body wash and lotion", status: "coming_soon", tint: "#E8DCCB", vessel: "pump" },
++];
++
++// "fallback" is what a step says while Haebit has no product for it: use what you already own.
++export const routineSteps: { id: RoutineStepId; label: string; note: string; fallback?: string; am: boolean; pm: boolean }[] = [
++  { id: "cleanse", label: "Cleanse", note: "Wash away the day, gently.", fallback: "Your gentle cleanser", am: true, pm: true },
++  { id: "tone", label: "Tone", note: "A first layer of water.", am: true, pm: true },
++  { id: "serum", label: "Serum", note: "The step that does the most.", am: true, pm: true },
++  { id: "moisturize", label: "Moisturize", note: "Seal the layers in.", am: true, pm: true },
++  { id: "spf", label: "SPF", note: "Every morning, every season.", fallback: "Your daily sunscreen", am: true, pm: false },
++];
++
++export const availableProducts = products.filter(p => p.status === "available" && p.cartProduct);
++
++export function findHaebitProduct(slug: string): HaebitProduct | undefined {
++  return products.find(p => p.slug === slug);
++}
++
++export function productForStep(step: RoutineStepId): HaebitProduct | undefined {
++  return products.find(p => p.step === step);
++}
++
++export function productHref(p: HaebitProduct): string {
++  return `${HAEBIT_BASE}/products/${p.slug}`;
++}
++
++export const shipping = { freeThreshold: FREE_SHIPPING_THRESHOLD, groundPrice: BASE_GROUND_PRICE };
++
++// Store and social links. Left empty until the owner supplies the real URLs; the footer shows
++// "coming soon" for any that are empty rather than linking somewhere made up.
++export const storeLinks: { label: string; href: string }[] = [
++  { label: "TikTok Shop", href: process.env.NEXT_PUBLIC_HAEBIT_TIKTOK_SHOP_URL || "" },
++  { label: "Amazon", href: process.env.NEXT_PUBLIC_HAEBIT_AMAZON_URL || "" },
++];
++export const socialLinks: { label: string; href: string }[] = [
++  { label: "TikTok", href: process.env.NEXT_PUBLIC_HAEBIT_TIKTOK_URL || "" },
++  { label: "Instagram", href: process.env.NEXT_PUBLIC_HAEBIT_INSTAGRAM_URL || "" },
++];
++
++export const SUPPORT_EMAIL = "info@lionelitewellness.com";
++
++/** The welcome offer advertised next to the signup form. Must match a real Klaviyo welcome flow code. */
++export const SIGNUP_OFFER = "10% off your first order";
++
++// Verified reviews and creator clips. Empty until real ones exist; the page shows placeholder slots,
++// never invented quotes.
++export const reviews: { quote: string; name: string; verified: true }[] = [];
++export const clips: { src: string; poster: string; creator: string }[] = [];
+diff --git a/src/middleware.ts b/src/middleware.ts
+index 449a371..6b00078 100644
+--- a/src/middleware.ts
++++ b/src/middleware.ts
+@@ -2,11 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
+ 
+ const RESEARCH_HOSTS = new Set(["lionelitewellness.com", "www.lionelitewellness.com"]);
+ const CLINICAL_HOSTS = new Set(["lioneliteclinical.com", "www.lioneliteclinical.com"]);
++// Haebit's own domain, when it has one: list the hosts (comma-separated) in HAEBIT_HOSTS and that domain
++// serves the /haebit pages at its root. No rebuild of the pages is needed.
++const HAEBIT_HOSTS = new Set(
++  (process.env.HAEBIT_HOSTS || "").split(",").map(h => h.trim().toLowerCase()).filter(Boolean),
++);
+ 
+ export function middleware(request: NextRequest) {
+   const host = request.headers.get("host")?.split(":")[0]?.toLowerCase() || "";
+   const { pathname, search } = request.nextUrl;
+ 
++  if (HAEBIT_HOSTS.has(host)) {
++    // Static files (anything with an extension) and API routes are shared and served as-is.
++    if (pathname.startsWith("/api/") || /\.[a-z0-9]+$/i.test(pathname)) return NextResponse.next();
++    if (pathname === "/haebit" || pathname.startsWith("/haebit/")) {
++      const clean = pathname.replace(/^\/haebit/, "") || "/";
++      return NextResponse.redirect(new URL(`${clean}${search}`, request.url), 308);
++    }
++    const url = request.nextUrl.clone();
++    url.pathname = pathname === "/" ? "/haebit" : `/haebit${pathname}`;
++    return NextResponse.rewrite(url);
++  }
++
+   if (RESEARCH_HOSTS.has(host) && pathname.startsWith("/clinical")) {
+     const cleanPath =
+       pathname === "/clinical" ? "/" :
+-- 
+2.43.0
+
