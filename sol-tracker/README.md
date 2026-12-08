@@ -265,3 +265,25 @@ What software alone cannot remove: Helius webhooks fire at *confirmed* commitmen
 (Helius LaserStream / Yellowstone gRPC at *processed* commitment) read by an always-on worker, because an
 edge function cannot hold a stream open. That is a paid Helius tier plus an always-running service (for
 example a Render background worker), which is an owner spending decision.
+
+## Real-time listener: copies in ~1.4 s without paid Helius (2026-12-08)
+
+With Helius out of credits, detection had fallen back to a once-a-minute poll (median ~45 s), and a
+15 s late-copy limit refused nearly everything. Three changes:
+
+1. **`/listen`** holds Solana's free public websocket (`logsSubscribe`, one subscription per active
+   wallet, confirmed commitment) for ~57 s; pg_cron `sol-tracker-listen` starts one every minute.
+   Swap-looking notifications (`looksLikeSwap()`) are fetched and run through the webhook fast path.
+   Wallets that flood more than 60 notifications in 10 s (spam transfers) are muted for the run.
+   `SOLANA_WS_URL` can point at a keyed provider's websocket.
+2. **Scheduled endpoints answer at once** (202, then `EdgeRuntime.waitUntil`). pg_net sends in
+   batches and waits for the slowest request, so a long tick held every other scheduled request behind
+   it. That is where the recurring 10–27 minute "monitoring resumed" gaps came from. On 2026-12-08 the
+   pg_net worker also hung outright for ~9 minutes; `select net.wake();` cleared it.
+3. **With the listener live, the cursor poll runs every 5th minute** (muted wallets every minute),
+   which leaves the rate-limited public RPC for fetching the swaps the listener reports.
+
+Measured on the first 8 minutes of live copies after the change (`sol_paper_ledger.latency`):
+trader's block → our notification median **0.9 s** (best 0.5 s; block time is whole seconds, ±1 s),
+our processing median **514 ms**, total trader → paper fill price **median 1.4 s** (was ~45 s). The
+first sample, before the poll was reduced, took 7.5 s, while the public RPC was congested.
