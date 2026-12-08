@@ -37,7 +37,7 @@ A reply, opt-out, suppression or booked meeting stops every channel.
 
 ## Owner actions to go live
 
-1. Fill `data/pricing/clinic-price-list.json` with clinic prices (unlocks the audit).
+1. ~~Fill `data/pricing/clinic-price-list.json`~~ Done 2026-12-08 from the owner price list (59 products, per vial and per box of 10).
 2. Approve or change `PROPOSED_TERMS` in the referral module.
 3. Give the SDR the catch-up call list and a callback number.
 4. Decide where the audit form lives (storefront page or a hosted form).

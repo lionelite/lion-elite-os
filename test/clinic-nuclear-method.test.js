@@ -71,6 +71,29 @@ test('savings audit prices only matched products and never guesses', () => {
   assert.match(r.body, /would save \$150\.00/);
 });
 
+test('the owner price list loads and real product names pass compliance', () => {
+  const list = audit.loadPriceList();
+  assert.equal(list.length, 59);
+  for (const p of list) assert.ok(Math.abs(p.unitPrice * 10 - p.boxPrice) < 0.1, `${p.product} ${p.size}`);
+  const products = [...new Set(list.map(p => p.product))];
+  const r = audit.buildSavingsAudit({ businessName: 'GlowVita', lines: products.map(product => ({ product, quantity: 1, unitPrice: 999 })) });
+  assert.equal(r.ready, true);
+  assert.equal(r.approved, true, JSON.stringify(r.compliance.blockers));
+});
+
+test('a product sold in several sizes is not priced without a size', () => {
+  const r = audit.buildSavingsAudit({ businessName: 'GlowVita', lines: [{ product: 'Tirzepatide', unitPrice: 50 }, { product: 'Epithalon', unitPrice: 20 }] });
+  assert.equal(r.rows[0].status, 'quote_to_follow');
+  assert.equal(r.rows[1].ourUnit, 11.41);
+});
+
+test('a per-box line is priced against our box price', () => {
+  const r = audit.buildSavingsAudit({ businessName: 'GlowVita', lines: [{ product: 'BPC-157', size: '10 mg', unit: 'box', quantity: 2, unitPrice: 200 }] });
+  assert.equal(r.rows[0].ourUnit, 140.4);
+  assert.equal(r.totalSaved, 119.2);
+  assert.match(r.body, /BPC-157 \(box of 10\)/);
+});
+
 test('savings audit is not ready with an empty price list', () => {
   const r = audit.buildSavingsAudit({ businessName: 'GlowVita', lines: [{ product: 'BPC-157', unitPrice: 45 }] }, { priceList: [] });
   assert.equal(r.ready, false);

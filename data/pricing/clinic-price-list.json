@@ -1,5 +1,421 @@
 {
-  "note": "Clinic (wholesale) prices used by lib/outreach/clinic-savings-audit.js. Owner fills unitPrice in USD per unit. A product left out is shown to the clinic as 'quote to follow', never guessed.",
-  "updatedAt": null,
-  "items": []
+ "note": "Lion Elite Clinical wholesale price list (owner PDF 'Lion-Elite-Peptide-Price-List-ARG', dated 2026-11-14). Used by lib/outreach/clinic-savings-audit.js. Prices subject to availability; shipping and taxes quoted separately. A product left out is shown to the clinic as 'quote to follow', never guessed.",
+ "source": "Lion-Elite-Peptide-Price-List-ARG.pdf",
+ "updatedAt": "2026-11-14",
+ "currency": "USD",
+ "items": [
+  {
+   "product": "Tirzepatide",
+   "size": "5 mg",
+   "unitPrice": 11.41,
+   "boxPrice": 114.14,
+   "boxSize": 10
+  },
+  {
+   "product": "Tirzepatide",
+   "size": "10 mg",
+   "unitPrice": 16.68,
+   "boxPrice": 166.79,
+   "boxSize": 10
+  },
+  {
+   "product": "Tirzepatide",
+   "size": "15 mg",
+   "unitPrice": 20.19,
+   "boxPrice": 201.89,
+   "boxSize": 10
+  },
+  {
+   "product": "Tirzepatide",
+   "size": "20 mg",
+   "unitPrice": 22.82,
+   "boxPrice": 228.15,
+   "boxSize": 10
+  },
+  {
+   "product": "Tirzepatide",
+   "size": "30 mg",
+   "unitPrice": 27.21,
+   "boxPrice": 272.09,
+   "boxSize": 10
+  },
+  {
+   "product": "Tirzepatide",
+   "size": "60 mg",
+   "unitPrice": 44.76,
+   "boxPrice": 447.59,
+   "boxSize": 10
+  },
+  {
+   "product": "Tirzepatide",
+   "size": "100 mg",
+   "unitPrice": 67.57,
+   "boxPrice": 675.74,
+   "boxSize": 10
+  },
+  {
+   "product": "Semaglutide",
+   "size": "10 mg",
+   "unitPrice": 16.68,
+   "boxPrice": 166.79,
+   "boxSize": 10
+  },
+  {
+   "product": "Semaglutide",
+   "size": "15 mg",
+   "unitPrice": 20.19,
+   "boxPrice": 201.89,
+   "boxSize": 10
+  },
+  {
+   "product": "Semaglutide",
+   "size": "20 mg",
+   "unitPrice": 22.82,
+   "boxPrice": 228.15,
+   "boxSize": 10
+  },
+  {
+   "product": "Retatrutide",
+   "size": "5 mg",
+   "unitPrice": 16.68,
+   "boxPrice": 166.79,
+   "boxSize": 10
+  },
+  {
+   "product": "Retatrutide",
+   "size": "10 mg",
+   "unitPrice": 23.7,
+   "boxPrice": 236.99,
+   "boxSize": 10
+  },
+  {
+   "product": "Retatrutide",
+   "size": "15 mg",
+   "unitPrice": 29.84,
+   "boxPrice": 298.35,
+   "boxSize": 10
+  },
+  {
+   "product": "Retatrutide",
+   "size": "20 mg",
+   "unitPrice": 35.98,
+   "boxPrice": 359.84,
+   "boxSize": 10
+  },
+  {
+   "product": "Retatrutide",
+   "size": "30 mg",
+   "unitPrice": 44.76,
+   "boxPrice": 447.59,
+   "boxSize": 10
+  },
+  {
+   "product": "Retatrutide",
+   "size": "60 mg",
+   "unitPrice": 71.08,
+   "boxPrice": 710.84,
+   "boxSize": 10
+  },
+  {
+   "product": "BPC-157",
+   "size": "5 mg",
+   "unitPrice": 10.53,
+   "boxPrice": 105.3,
+   "boxSize": 10
+  },
+  {
+   "product": "BPC-157",
+   "size": "10 mg",
+   "unitPrice": 14.04,
+   "boxPrice": 140.4,
+   "boxSize": 10
+  },
+  {
+   "product": "TB-500",
+   "size": "5 mg",
+   "unitPrice": 16.68,
+   "boxPrice": 166.79,
+   "boxSize": 10
+  },
+  {
+   "product": "TB-500",
+   "size": "10 mg",
+   "unitPrice": 27.21,
+   "boxPrice": 272.09,
+   "boxSize": 10
+  },
+  {
+   "product": "BPC-157 + TB-500",
+   "size": "5 mg + 5 mg",
+   "unitPrice": 21.94,
+   "boxPrice": 219.44,
+   "boxSize": 10
+  },
+  {
+   "product": "BPC-157 + TB-500",
+   "size": "10 mg + 10 mg",
+   "unitPrice": 35.98,
+   "boxPrice": 359.84,
+   "boxSize": 10
+  },
+  {
+   "product": "5-amino-1MQ",
+   "size": "50 mg",
+   "unitPrice": 20.19,
+   "boxPrice": 201.89,
+   "boxSize": 10
+  },
+  {
+   "product": "AHK-Cu",
+   "size": "100 mg",
+   "unitPrice": 16.68,
+   "boxPrice": 166.79,
+   "boxSize": 10
+  },
+  {
+   "product": "AOD9604",
+   "size": "5 mg",
+   "unitPrice": 20.19,
+   "boxPrice": 201.89,
+   "boxSize": 10
+  },
+  {
+   "product": "BAC water",
+   "size": "10 mL",
+   "unitPrice": 6.15,
+   "boxPrice": 61.49,
+   "boxSize": 10
+  },
+  {
+   "product": "Cagrilintide",
+   "size": "5 mg",
+   "unitPrice": 20.19,
+   "boxPrice": 201.89,
+   "boxSize": 10
+  },
+  {
+   "product": "Cagrilintide",
+   "size": "10 mg",
+   "unitPrice": 32.47,
+   "boxPrice": 324.74,
+   "boxSize": 10
+  },
+  {
+   "product": "CJC-1295 without DAC + Ipamorelin",
+   "size": "5 mg + 5 mg",
+   "unitPrice": 21.94,
+   "boxPrice": 219.44,
+   "boxSize": 10
+  },
+  {
+   "product": "DSIP",
+   "size": "5 mg",
+   "unitPrice": 11.41,
+   "boxPrice": 114.14,
+   "boxSize": 10
+  },
+  {
+   "product": "DSIP",
+   "size": "10 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "Epithalon",
+   "size": "10 mg",
+   "unitPrice": 11.41,
+   "boxPrice": 114.14,
+   "boxSize": 10
+  },
+  {
+   "product": "GHK-Cu",
+   "size": "50 mg",
+   "unitPrice": 7.9,
+   "boxPrice": 79.04,
+   "boxSize": 10
+  },
+  {
+   "product": "GHK-Cu",
+   "size": "100 mg",
+   "unitPrice": 11.41,
+   "boxPrice": 114.14,
+   "boxSize": 10
+  },
+  {
+   "product": "Glutathione",
+   "size": "1500 mg",
+   "unitPrice": 22.82,
+   "boxPrice": 228.15,
+   "boxSize": 10
+  },
+  {
+   "product": "IGF-1 LR3",
+   "size": "1 mg",
+   "unitPrice": 40.37,
+   "boxPrice": 403.65,
+   "boxSize": 10
+  },
+  {
+   "product": "Ipamorelin",
+   "size": "5 mg",
+   "unitPrice": 9.66,
+   "boxPrice": 96.59,
+   "boxSize": 10
+  },
+  {
+   "product": "Ipamorelin",
+   "size": "10 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "Kisspeptin-10",
+   "size": "10 mg",
+   "unitPrice": 17.55,
+   "boxPrice": 175.5,
+   "boxSize": 10
+  },
+  {
+   "product": "KPV",
+   "size": "10 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "MOTS-C",
+   "size": "10 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "MOTS-C",
+   "size": "40 mg",
+   "unitPrice": 39.49,
+   "boxPrice": 394.94,
+   "boxSize": 10
+  },
+  {
+   "product": "MT-2 (Melanotan II)",
+   "size": "10 mg",
+   "unitPrice": 11.41,
+   "boxPrice": 114.14,
+   "boxSize": 10
+  },
+  {
+   "product": "NAD+",
+   "size": "100 mg",
+   "unitPrice": 9.66,
+   "boxPrice": 96.59,
+   "boxSize": 10
+  },
+  {
+   "product": "NAD+",
+   "size": "500 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "NAD+",
+   "size": "1000 mg",
+   "unitPrice": 27.21,
+   "boxPrice": 272.09,
+   "boxSize": 10
+  },
+  {
+   "product": "PT-141",
+   "size": "10 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "Selank",
+   "size": "5 mg",
+   "unitPrice": 11.41,
+   "boxPrice": 114.14,
+   "boxSize": 10
+  },
+  {
+   "product": "Selank",
+   "size": "10 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "Semax",
+   "size": "5 mg",
+   "unitPrice": 11.41,
+   "boxPrice": 114.14,
+   "boxSize": 10
+  },
+  {
+   "product": "Semax",
+   "size": "10 mg",
+   "unitPrice": 14.92,
+   "boxPrice": 149.24,
+   "boxSize": 10
+  },
+  {
+   "product": "Sermorelin acetate",
+   "size": "5 mg",
+   "unitPrice": 16.68,
+   "boxPrice": 166.79,
+   "boxSize": 10
+  },
+  {
+   "product": "Sermorelin acetate",
+   "size": "10 mg",
+   "unitPrice": 25.45,
+   "boxPrice": 254.54,
+   "boxSize": 10
+  },
+  {
+   "product": "SS-31",
+   "size": "10 mg",
+   "unitPrice": 21.94,
+   "boxPrice": 219.44,
+   "boxSize": 10
+  },
+  {
+   "product": "SS-31",
+   "size": "50 mg",
+   "unitPrice": 67.57,
+   "boxPrice": 675.74,
+   "boxSize": 10
+  },
+  {
+   "product": "Tesamorelin",
+   "size": "5 mg",
+   "unitPrice": 19.31,
+   "boxPrice": 193.05,
+   "boxSize": 10
+  },
+  {
+   "product": "Tesamorelin",
+   "size": "10 mg",
+   "unitPrice": 33.35,
+   "boxPrice": 333.45,
+   "boxSize": 10
+  },
+  {
+   "product": "Thymosin alpha-1",
+   "size": "5 mg",
+   "unitPrice": 18.43,
+   "boxPrice": 184.34,
+   "boxSize": 10
+  },
+  {
+   "product": "Thymosin alpha-1",
+   "size": "10 mg",
+   "unitPrice": 28.96,
+   "boxPrice": 289.64,
+   "boxSize": 10
+  }
+ ]
 }
