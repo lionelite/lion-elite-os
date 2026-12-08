@@ -3,8 +3,9 @@
 --
 -- Store prices come from the 2026-12-01 Simulation/Tycoon blueprint (median
 -- of what that genre's top earners charge for the same kind of item, rounded
--- to a store price). Product ids are 0 until the products are created on
--- Roblox; PurchaseService refuses to sell an id of 0.
+-- to a store price). Ids here stay 0: the live ids come from StoreIds.luau,
+-- which the publisher regenerates from the live store before every build.
+-- PurchaseService refuses to sell an id of 0.
 --
 -- Pure data: no Roblox API calls, so Lune tests require it directly.
 
@@ -101,28 +102,47 @@ Config.LUCK = {
 -- Store -----------------------------------------------------------------
 -- Game passes: one-time, owned forever. `kind` drives the grant.
 Config.PASSES = {
-	vip = { id = 0, price = 249, name = "VIP", kind = "incomeMult", value = 1.2, perks = { "+20% Stardust", "VIP chat tag", "75% offline earnings" } },
-	doubleStardust = { id = 0, price = 249, name = "2x Stardust", kind = "incomeMult", value = 2 },
-	extraPedestals = { id = 0, price = 299, name = "+3 Pedestals", kind = "slots", value = 3 },
-	cometMagnet = { id = 0, price = 189, name = "Comet Magnet", kind = "magnet", value = 1, perks = { "Comets on your plot fly to you", "+40% walk speed" } },
-	luckyTelescope = { id = 0, price = 399, name = "Lucky Telescope", kind = "luck", value = 1.5 },
-	auroraTrail = { id = 0, price = 139, name = "Aurora Trail", kind = "cosmetic", value = 1 },
-	starterPack = { id = 0, price = 199, name = "Starter Pack", kind = "starter", value = 1, perks = { "2,500 Stardust", "A Driftwing" } },
-	instantShower = { id = 0, price = 99, name = "Comet Shower Button", kind = "shower", value = 1, perks = { "Call a 10-comet shower once every 10 minutes" } },
+	vip = { id = 0, price = 249, name = "VIP", kind = "incomeMult", value = 1.2, perks = { "+20% Stardust", "VIP chat tag", "75% offline earnings" },
+		description = "+20% Stardust forever, a VIP chat tag, and 75% offline earnings instead of 50%." },
+	doubleStardust = { id = 0, price = 249, name = "2x Stardust", kind = "incomeMult", value = 2,
+		description = "Doubles all Stardust you earn, forever." },
+	extraPedestals = { id = 0, price = 299, name = "+3 Pedestals", kind = "slots", value = 3,
+		description = "Three more pedestals, so three more Starlings earn for you at once." },
+	cometMagnet = { id = 0, price = 189, name = "Comet Magnet", kind = "magnet", value = 1, perks = { "Comets on your plot fly to you", "+40% walk speed" },
+		description = "Comets that land on your island fly straight to you, plus 40% faster walking." },
+	luckyTelescope = { id = 0, price = 399, name = "Lucky Telescope", kind = "luck", value = 1.5,
+		description = "1.5x luck on every capsule, forever. Odds are shown in game before every capsule." },
+	auroraTrail = { id = 0, price = 139, name = "Aurora Trail", kind = "cosmetic", value = 1,
+		description = "A shimmering aurora trail that follows you everywhere. Cosmetic only." },
+	starterPack = { id = 0, price = 199, name = "Starter Pack", kind = "starter", value = 1, perks = { "2,500 Stardust", "A Driftwing" },
+		description = "2,500 Stardust and a Driftwing Starling to start strong." },
+	instantShower = { id = 0, price = 99, name = "Comet Shower Button", kind = "shower", value = 1, perks = { "Call a 10-comet shower once every 10 minutes" },
+		description = "Call a 10-comet shower onto your island once every 10 minutes." },
 }
 
--- Developer products: repeatable purchases.
+-- Developer products: repeatable purchases. `name` is the store listing and
+-- must be unique per experience (the publisher matches live products by it).
 Config.PRODUCTS = {
-	stardust1 = { id = 0, price = 69, kind = "stardustSeconds", value = 10 * 60, label = "10 minutes of income" },
-	stardust2 = { id = 0, price = 179, kind = "stardustSeconds", value = 30 * 60, label = "30 minutes of income" },
-	stardust3 = { id = 0, price = 349, kind = "stardustSeconds", value = 75 * 60, label = "75 minutes of income" },
-	stardust4 = { id = 0, price = 899, kind = "stardustSeconds", value = 4 * 60 * 60, label = "4 hours of income" },
-	stardust5 = { id = 0, price = 1799, kind = "stardustSeconds", value = 10 * 60 * 60, label = "10 hours of income" },
-	cometCoreCapsule = { id = 0, price = 249, kind = "capsule", value = "cometcore", label = "Comet Core Capsule", paidRandom = true },
-	luckBoost = { id = 0, price = 249, kind = "luckBoost", value = 15 * 60, label = "2x Luck for 15 minutes" },
-	doubleBoost = { id = 0, price = 189, kind = "doubleBoost", value = 30 * 60, label = "2x Stardust for 30 minutes" },
-	meteorShower = { id = 0, price = 199, kind = "serverShower", value = 10 * 60, label = "2x Stardust for the whole server, 10 minutes" },
-	skipShower = { id = 0, price = 99, kind = "shower", value = 10, label = "Instant 10-comet shower" },
+	stardust1 = { id = 0, price = 69, kind = "stardustSeconds", value = 10 * 60, label = "10 minutes of income",
+		name = "Stardust Pouch", description = "Stardust equal to 10 minutes of your current income." },
+	stardust2 = { id = 0, price = 179, kind = "stardustSeconds", value = 30 * 60, label = "30 minutes of income",
+		name = "Stardust Sack", description = "Stardust equal to 30 minutes of your current income." },
+	stardust3 = { id = 0, price = 349, kind = "stardustSeconds", value = 75 * 60, label = "75 minutes of income",
+		name = "Stardust Crate", description = "Stardust equal to 75 minutes of your current income." },
+	stardust4 = { id = 0, price = 899, kind = "stardustSeconds", value = 4 * 60 * 60, label = "4 hours of income",
+		name = "Stardust Vault", description = "Stardust equal to 4 hours of your current income." },
+	stardust5 = { id = 0, price = 1799, kind = "stardustSeconds", value = 10 * 60 * 60, label = "10 hours of income",
+		name = "Stardust Galaxy", description = "Stardust equal to 10 hours of your current income." },
+	cometCoreCapsule = { id = 0, price = 249, kind = "capsule", value = "cometcore", label = "Comet Core Capsule", paidRandom = true,
+		name = "Comet Core Capsule", description = "One Starling from the Comet Core Capsule. The odds of every Starling are shown in game before you buy." },
+	luckBoost = { id = 0, price = 249, kind = "luckBoost", value = 15 * 60, label = "2x Luck for 15 minutes",
+		name = "2x Luck (15 min)", description = "Doubles capsule luck for 15 minutes." },
+	doubleBoost = { id = 0, price = 189, kind = "doubleBoost", value = 30 * 60, label = "2x Stardust for 30 minutes",
+		name = "2x Stardust (30 min)", description = "Doubles your Stardust for 30 minutes." },
+	meteorShower = { id = 0, price = 199, kind = "serverShower", value = 10 * 60, label = "2x Stardust for the whole server, 10 minutes",
+		name = "Meteor Shower", description = "2x Stardust for everyone in the server for 10 minutes." },
+	skipShower = { id = 0, price = 99, kind = "shower", value = 10, label = "Instant 10-comet shower",
+		name = "Instant Comet Shower", description = "10 comets crash onto your island right now." },
 }
 
 -- Stardust packs pay out a duration of the buyer's current income (with a

@@ -17,6 +17,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Economy = require(Shared.Economy)
 local Receipts = require(Shared.Receipts)
+local StoreIds = require(Shared.StoreIds)
 
 local DataService = require(script.Parent.DataService)
 
@@ -26,6 +27,15 @@ local owned: { [Player]: { [string]: boolean } } = {}
 local restricted: { [Player]: boolean } = {}
 local grantHandlers: { [string]: (Player, any, any) -> boolean } = {}
 local onChanged: (Player) -> () = function(_player: Player) end
+
+-- Live ids come from StoreIds (generated at publish from the live store).
+-- Anything without one keeps id 0 and is never prompted.
+for passKey, pass in Config.PASSES do
+	pass.id = StoreIds.passes[passKey] or 0
+end
+for productKey, product in Config.PRODUCTS do
+	product.id = StoreIds.products[productKey] or 0
+end
 
 -- product id → key, built once (ids of 0 are skipped: not live yet)
 local productById: { [number]: string } = {}

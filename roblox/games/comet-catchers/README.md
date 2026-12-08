@@ -77,7 +77,7 @@ blueprint.json              market blueprint + our identity, checked by the orig
 ## Run it
 
 ```bash
-lune run tests/run                                     # 38 headless tests, ~4 s
+lune run tests/run                                     # 41 headless tests, ~4 s
 rojo build default.project.json -o CometCatchers.rbxlx # place file, open in Studio
 rojo serve                                             # live-sync into Studio while editing
 lune run tools/sweep                                   # try economy settings
@@ -155,10 +155,43 @@ growth. The spec fails if pacing leaves its targets.
   unverified: comet tweens and touch collection, the reveal card and floating
   numbers, DataStore and MarketplaceService calls, and the friends bonus,
   which needs two accounts that are friends.
-- **Publishing.** Needs a Roblox group owned by the business and an Open Cloud
-  API key (place publishing + game passes + developer products) created by the
-  owner. Then: create the experience, create the 8 passes and 10 products,
-  paste their ids into `Config.luau`, and complete the maturity questionnaire.
+- **Publishing: built, never run against Roblox.** See "Publishing" below.
+  Needs the owner's setup first, and the maturity questionnaire is completed
+  by hand on the Creator Dashboard.
 - **Thumbnail and icon.** Must be made by us (or generated and owned by us)
   and uploaded through the moderated asset API.
 - **Sponsored ads.** Paid media, needs an owner-set spend cap first.
+
+## Publishing
+
+`npm run roblox:publish` (from the repo root) and the manual
+`.github/workflows/roblox-publish.yml` release the game through Open Cloud:
+
+| Step | Command | What it does |
+|---|---|---|
+| Plan | `plan` | Compares `Config.PASSES`/`Config.PRODUCTS` with the live store. Without a key it just lists what the game sells. |
+| Store | `sync-store --yes` | Creates the passes and products that are missing (matched by listing name, so a re-run creates nothing), then writes their live ids to `src/shared/StoreIds.luau`. It never edits a live item: price or description drift is reported for you to fix on the dashboard. |
+| Save | `upload --file place.rbxlx` | Uploads a new place version **without publishing it**. |
+| Smoke | `smoke --version N` | Runs `tools/cloud-smoke.luau` in a real Roblox server against that version: every module loads, the world builds, and each live id has the config price and is for sale. |
+| Publish | `upload --publish --file place.rbxlx` | Publishes. Refused if any store item is not live. |
+
+The workflow runs plan, or store → build → save → smoke, and publishes only
+after the smoke test passes. It never runs on a schedule.
+
+**Owner setup, once:**
+
+1. Create the experience on the Creator Dashboard (in the business's Roblox
+   group), then note its **universe id** and **start place id**.
+2. Create an Open Cloud API key **under your own user account** (Roblox does
+   not let group-owned keys publish), restricted to that experience, with:
+   `universe:publish`, `universe-places:write`, `game-pass:read` + `write`,
+   `developer-product:read` + `write`, and
+   `universe.place.luau-execution-session:write`.
+3. In GitHub → Settings → Secrets and variables → Actions: secret
+   `ROBLOX_OPEN_CLOUD_API_KEY`; variables `ROBLOX_UNIVERSE_ID` and
+   `ROBLOX_PLACE_ID`. Optionally require your approval on the
+   `roblox-publish` environment.
+4. Run the workflow with `plan`, then `save`, then `publish`.
+
+`StoreIds.luau` is committed empty on purpose: ids belong to one experience,
+and a missing id means "not on sale", which the game refuses to prompt.

@@ -94,8 +94,10 @@ on every change under `roblox/games/`.
 
 ## Not built yet
 
-Publishing through the Open Cloud API needs a Roblox group and an API key,
-both created by the owner. Also not built: asset upload for the thumbnail and
+Publishing is built (`npm run roblox:publish`, see the
+[game README](games/comet-catchers/README.md#publishing)) but has never run
+against Roblox: it waits on the owner's experience and API key. Not built:
+asset upload for the thumbnail and
 icon, and the live-ops metrics loop that reads the game's own analytics. Ad
 spend on Roblox sponsored experiences is paid media and needs an owner-set
 cap first.

@@ -81,7 +81,8 @@
     "roblox:scan": "node scripts/roblox-market.js scan",
     "roblox:report": "node scripts/roblox-market.js report",
     "roblox:blueprint": "node scripts/roblox-market.js blueprint",
-    "roblox:check": "node scripts/roblox-market.js check"
+    "roblox:check": "node scripts/roblox-market.js check",
+    "roblox:publish": "node scripts/roblox-publish.js"
   },
   "dependencies": {
     "@openai/agents": "^0.3.0",

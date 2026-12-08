@@ -61,4 +61,30 @@ return function(t)
 			t.ok(repeatable[p.kind], key .. " has kind " .. tostring(p.kind))
 		end
 	end)
+
+	t.test("every store item has a unique listing name and a description Roblox accepts", function()
+		local seen = {}
+		for _, group in { Config.PASSES, Config.PRODUCTS } do
+			for key, p in group do
+				t.ok(type(p.name) == "string" and #p.name > 0 and #p.name <= 50, key .. " name")
+				t.ok(type(p.description) == "string" and #p.description > 0 and #p.description <= 1000, key .. " description")
+				t.ok(not seen[p.name], key .. " reuses the listing name " .. tostring(p.name))
+				seen[p.name] = true
+			end
+		end
+	end)
+
+	t.test("paid random items say in their listing that odds are shown before purchase", function()
+		for key, p in Config.PRODUCTS do
+			if p.paidRandom then
+				t.ok(string.find(p.description, "odds", 1, true) ~= nil, key)
+			end
+		end
+	end)
+
+	t.test("the committed StoreIds is empty: live ids are generated at publish, never committed", function()
+		local StoreIds = require("../src/shared/StoreIds")
+		t.eq(next(StoreIds.passes), nil, "passes")
+		t.eq(next(StoreIds.products), nil, "products")
+	end)
 end

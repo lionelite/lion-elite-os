@@ -637,7 +637,7 @@ Standalone modules that share the repo but not the architecture above:
   **First game: `roblox/games/comet-catchers`** (2026-12-01), an original
   Simulation/Tycoon collector on the blueprint's structure, store priced from it
   (pinned by `tests/config.spec`). Rojo project; pure logic in `src/shared/`
-  (no Roblox APIs) so **Lune** runs the same files headlessly: 38 tests including
+  (no Roblox APIs) so **Lune** runs the same files headlessly: 41 tests including
   a greedy-player pacing simulation that pins first Supernova at 8–40 min. A
   25k/3x Supernova curve let the second arrive in minutes because Starlings
   survive rebirth; `tools/sweep.luau` chose 600k/20x. Server invariants are also
@@ -645,8 +645,10 @@ Standalone modules that share the repo but not the architecture above:
   `UpdateAsync` + `SessionLock` (no `SetAsync`), receipts only through
   `Receipts.process` (idempotent, grant after durable save, rollback on failed
   save), paid random items refused where `ArePaidRandomItemsRestricted` **and when
-  the lookup fails**, and no product with id 0 ever prompted (ids stay 0 until
-  the owner creates them on Roblox). **Not playtested:** Studio is
+  the lookup fails**, and no product with id 0 ever prompted. Live ids are
+  **never committed**: `src/shared/StoreIds.luau` stays empty in the repo (pinned
+  by a Lune test and `roblox/test/publish.test.js`) and is regenerated from the
+  experience's live store, matched by listing name, just before a release build. **Not playtested:** Studio is
   Windows/macOS-only, so server/client scripts have never executed; say so
   rather than implying they work. Tooling is built with `cargo install --locked
   lune rojo selene` because running prebuilt release binaries downloaded from
@@ -654,9 +656,23 @@ Standalone modules that share the repo but not the architecture above:
   `roblox_lite.yml` (globals only), since its own API-dump fetch ignores the
   proxy even with `setup.rbxcdn.com` allowed. `.github/workflows/roblox-game.yml`
   lints, tests, builds the place artifact and re-runs the originality gate live.
-  Not built: Open Cloud publishing (needs an owner-created group + API key),
-  thumbnail/icon upload, game-analytics loop, sponsored ads (paid media, owner
-  cap first).
+  **Publishing** (2026-12-08): `scripts/roblox-publish.js` (`npm run roblox:publish
+  -- plan|sync-store|ids|upload|smoke`) + `roblox/src/publish/*`, built from
+  Roblox's OpenAPI spec in `Roblox/creator-docs` (create.roblox.com is not
+  reachable from the sandbox; raw.githubusercontent.com is). `sync-store` creates
+  only missing passes/products and needs `--yes`; it **never edits a live item**
+  (price/description drift is reported for a human, since a live price change hits
+  real buyers). `upload` saves without publishing unless `--publish`, and refuses
+  to publish with any store item not live. `smoke` runs `tools/cloud-smoke.luau`
+  through Open Cloud Luau execution in a real Roblox server (module loads, world
+  build, live store prices) — the closest thing to engine verification available
+  without Studio, but it has no players, so it is not a playtest.
+  `.github/workflows/roblox-publish.yml` is **manual dispatch only** (plan/save/
+  publish) in the `roblox-publish` environment, and smoke-tests the saved version
+  before publishing it. **Never run against Roblox yet:** it needs the owner's
+  user-owned API key (group keys cannot publish), universe and place ids; tests
+  use a fake Roblox. Not built: thumbnail/icon upload, game-analytics loop,
+  sponsored ads (paid media, owner cap first).
 - **`social-listening/`** — Bluesky firehose (Jetstream) monitor. The
   *listening* half is read-only. A *reply* path does exist and this file
   previously denied it: `social-listening/src/bluesky-delivery.js` has

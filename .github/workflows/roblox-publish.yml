@@ -1,0 +1,121 @@
+name: Roblox Publish
+
+# Releases a game from roblox/games/ to its Roblox experience. Manual dispatch
+# only: nothing here runs on a schedule or on push, because publishing changes
+# what players see and is the owner's call.
+#
+#   plan     read the live store and show what a release would create (changes nothing)
+#   save     create missing passes/products, build, save a new place version
+#            (not published), and smoke-test it in a real Roblox server
+#   publish  everything in `save`, then publish the same file if the smoke test passed
+#
+# Needs, set by the owner (Settings → Secrets and variables → Actions):
+#   secret   ROBLOX_OPEN_CLOUD_API_KEY  user-owned key (group keys cannot publish) with:
+#              universe:publish, universe-places:write, game-pass:read/write,
+#              developer-product:read/write, universe.place.luau-execution-session:write
+#   variable ROBLOX_UNIVERSE_ID, ROBLOX_PLACE_ID
+# The job runs in the `roblox-publish` environment, so the owner can require an
+# approval before any release (Settings → Environments → roblox-publish).
+on:
+  workflow_dispatch:
+    inputs:
+      game:
+        description: Folder under roblox/games
+        default: comet-catchers
+        required: true
+      mode:
+        description: plan, save or publish
+        type: choice
+        options: [plan, save, publish]
+        default: plan
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roblox-publish-${{ inputs.game }}
+  cancel-in-progress: false
+
+env:
+  LUNE_VERSION: '0.11.2'
+  ROJO_VERSION: '7.7.1'
+  SELENE_VERSION: '0.33.0'
+  ROBLOX_OPEN_CLOUD_API_KEY: ${{ secrets.ROBLOX_OPEN_CLOUD_API_KEY }}
+  ROBLOX_UNIVERSE_ID: ${{ vars.ROBLOX_UNIVERSE_ID }}
+  ROBLOX_PLACE_ID: ${{ vars.ROBLOX_PLACE_ID }}
+
+jobs:
+  release:
+    name: ${{ inputs.mode }} ${{ inputs.game }}
+    runs-on: ubuntu-latest
+    environment: roblox-publish
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check configuration
+        run: |
+          missing=""
+          [ -n "$ROBLOX_OPEN_CLOUD_API_KEY" ] || missing="$missing secret:ROBLOX_OPEN_CLOUD_API_KEY"
+          [ -n "$ROBLOX_UNIVERSE_ID" ] || missing="$missing var:ROBLOX_UNIVERSE_ID"
+          [ -n "$ROBLOX_PLACE_ID" ] || missing="$missing var:ROBLOX_PLACE_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Not configured:$missing. See the header of this workflow."
+            exit 1
+          fi
+
+      - name: Cache Roblox tooling
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.roblox-tools
+          key: roblox-tools-lune-${{ env.LUNE_VERSION }}-rojo-${{ env.ROJO_VERSION }}-selene-${{ env.SELENE_VERSION }}
+
+      - name: Build Lune, Rojo and selene from crates.io
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --root ~/.roblox-tools lune --version "$LUNE_VERSION"
+          cargo install --locked --root ~/.roblox-tools rojo --version "$ROJO_VERSION"
+          cargo install --locked --root ~/.roblox-tools selene --version "$SELENE_VERSION"
+
+      - name: Add tools to PATH
+        run: echo "$HOME/.roblox-tools/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Lint and test
+        working-directory: roblox/games/${{ inputs.game }}
+        run: |
+          selene src tests tools
+          lune run tests/run
+
+      - name: Originality gate against today's top earners
+        run: |
+          node scripts/roblox-market.js scan --top 100 --blueprints 0
+          node scripts/roblox-market.js check "roblox/games/${{ inputs.game }}/blueprint.json"
+
+      - name: Store plan
+        run: node scripts/roblox-publish.js plan --game "${{ inputs.game }}"
+
+      - name: Create missing store items and write live ids
+        if: inputs.mode != 'plan'
+        run: node scripts/roblox-publish.js sync-store --yes --game "${{ inputs.game }}"
+
+      - name: Build place file
+        if: inputs.mode != 'plan'
+        working-directory: roblox/games/${{ inputs.game }}
+        run: rojo build default.project.json -o "$RUNNER_TEMP/place.rbxlx"
+
+      - name: Save a new version (not published)
+        id: save
+        if: inputs.mode != 'plan'
+        run: node scripts/roblox-publish.js upload --game "${{ inputs.game }}" --file "$RUNNER_TEMP/place.rbxlx"
+
+      - name: Smoke test the saved version in a Roblox server
+        if: inputs.mode != 'plan'
+        run: node scripts/roblox-publish.js smoke --game "${{ inputs.game }}" --version "${{ steps.save.outputs.version }}"
+
+      - name: Publish
+        if: inputs.mode == 'publish'
+        run: node scripts/roblox-publish.js upload --publish --game "${{ inputs.game }}" --file "$RUNNER_TEMP/place.rbxlx"
