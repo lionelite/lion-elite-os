@@ -1174,7 +1174,15 @@ async function tickInner() {
     const { data: wallets } = await db.from("sol_wallets").select("*").eq("status", "active");
     const budget = { left: MAX_TX_PER_TICK };
     const results: Record<string, unknown> = {};
-    for (const w of wallets ?? []) {
+    // While the real-time listener is healthy (a run in the last 2 minutes with every wallet subscribed),
+    // the cursor poll is only a backup: it runs every 5th minute, which leaves the rate-limited public RPC
+    // free for fetching the swaps the listener reports. Muted (spam-flooded) wallets are still polled.
+    const ls = await getRow("listener");
+    const listening = ls.at && Date.now() - Date.parse(ls.at) < 120_000 && ls.subscribed > 0 && ls.subscribed >= (ls.wallets ?? 0);
+    const pollAll = !listening || new Date().getUTCMinutes() % 5 === 0;
+    const muted = new Set<string>(ls.muted ?? []);
+    results["poll"] = pollAll ? "all" : listening ? "muted only (listener live)" : "all";
+    for (const w of (wallets ?? []).filter((x: any) => pollAll || muted.has(x.address))) {
       try {
         results[w.label] = await processWallet(w, cfg, budget);
       } catch (e) {
