@@ -1904,6 +1904,16 @@ async function secretsCached() {
   secretsCache = { at: Date.now(), v };
   return v;
 }
+// Scheduled jobs answer at once and keep working in the background. pg_net sends requests in batches
+// and waits for the slowest one in a batch; a tick (up to 150 s) or a ~57 s listener held every other
+// scheduled request behind it, which is why ticks ran minutes late (the 10-27 minute "monitoring
+// resumed" gaps). Results still land in sol_settings (health, listener) as before.
+function background(name: string, job: () => Promise<unknown>): Response {
+  const run = job().catch((e) => logEvent(`${name}_error`, clean(e), "error"));
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt?.waitUntil) { rt.waitUntil(run); return json({ accepted: name }, 202); }
+  return json({ accepted: name, note: "no background runtime; ran inline" });
+}
 // ---------- HTTP ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -1914,11 +1924,11 @@ Deno.serve(async (req) => {
     applyKeys(secrets);
     if (path === "/research/step") {
       if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);
-      return json(await researchStep());
+      return background("research", researchStep);
     }
     if (path === "/discover/step") {
       if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);
-      return json(await discoverStep());
+      return background("discover", discoverStep);
     }
     if (path === "/webhook/helius" && req.method === "POST") {
       if (!secrets.helius_webhook_secret || req.headers.get("authorization") !== secrets.helius_webhook_secret) return json({ error: "unauthorized" }, 401);
@@ -1934,11 +1944,12 @@ Deno.serve(async (req) => {
     }
     if (path === "/listen") {
       if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);
-      return json(await listenOnce(Math.min(57_000, Number(url.searchParams.get("ms") ?? 57_000))));
+      const ms = Math.min(57_000, Number(url.searchParams.get("ms") ?? 57_000));
+      return background("listen", () => listenOnce(ms));
     }
     if (path === "/tick") {
       if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);
-      return json(await tick());
+      return background("tick", tick);
     }
     if (req.headers.get("x-dashboard-token") !== secrets.dashboard_token) return json({ error: "unauthorized" }, 401);
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
