@@ -94,6 +94,30 @@ test('a per-box line is priced against our box price', () => {
   assert.match(r.body, /BPC-157 \(box of 10\)/);
 });
 
+test('COAs are attached only when a valid lab record exists', () => {
+  const good = { productId: 'bpc157-10', productName: 'BPC-157', size: '10 mg', lot: 'L2611A', manufactureDate: '2026-11-01', retestDate: '2028-11-01',
+    purityPercent: 99.2, purityMethod: 'HPLC', identityMethod: 'MS', appearance: 'white powder', storage: '-20C',
+    lab: { name: 'Example Labs', independent: true, reportId: 'R-1', reportDate: '2026-11-05', reportUrl: 'https://lab.example/r-1' }, researchUseOnly: true };
+  const weak = { ...good, productName: 'NAD+', size: '500 mg', purityPercent: 95 };
+  const blank = require('../credentials/templates/peptide-coa.json');
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coa-'));
+  fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify(good));
+  fs.writeFileSync(path.join(dir, 'b.json'), JSON.stringify(weak));
+  fs.writeFileSync(path.join(dir, 'c.json'), JSON.stringify(blank));
+  const coas = audit.loadCoas(dir, { now: new Date('2026-12-08') });
+  assert.equal(coas.length, 1);
+  const r = audit.buildSavingsAudit({ businessName: 'GlowVita', lines: [
+    { product: 'BPC-157', size: '10 mg', quantity: 1, unitPrice: 25 },
+    { product: 'NAD+', size: '500 mg', quantity: 1, unitPrice: 30 },
+  ] }, { coas });
+  assert.equal(r.rows[0].coa.lot, 'L2611A');
+  assert.equal(r.rows[1].coa, null);
+  assert.deepEqual(r.coaCoverage, { withCoa: 1, without: ['NAD+'] });
+  assert.match(r.body, /COA: lot L2611A, 99\.2% purity by HPLC, independent lab Example Labs, report R-1/);
+  assert.equal(r.approved, true, JSON.stringify(r.compliance.blockers));
+});
+
 test('savings audit is not ready with an empty price list', () => {
   const r = audit.buildSavingsAudit({ businessName: 'GlowVita', lines: [{ product: 'BPC-157', unitPrice: 45 }] }, { priceList: [] });
   assert.equal(r.ready, false);
