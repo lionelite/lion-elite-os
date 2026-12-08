@@ -364,3 +364,15 @@ describe("strategy B: top daily", () => {
     expect(entryCheck({ ...micro, rug: null }, TOP_DAILY_ENTRY).pass).toBe(false);
   });
 });
+
+import { looksLikeSwap } from "../supabase/functions/sol-tracker/lib.ts";
+describe("real-time listener filter", () => {
+  test("swaps are fetched, spam transfers are not", () => {
+    expect(looksLikeSwap(["Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA invoke [1]", "Program log: Instruction: Buy"])).toBe(true);
+    expect(looksLikeSwap(["Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 invoke [1]"])).toBe(true);
+    expect(looksLikeSwap(["Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [1]", "Program log: Instruction: TransferChecked"])).toBe(false);
+    expect(looksLikeSwap(["Program 11111111111111111111111111111111 invoke [1]"])).toBe(false);
+    expect(looksLikeSwap([])).toBe(false);
+    expect(looksLikeSwap(null)).toBe(false);
+  });
+});

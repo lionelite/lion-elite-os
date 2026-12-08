@@ -5,7 +5,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { Keypair, VersionedTransaction } from "npm:@solana/web3.js@1.98.0";
 import bs58 from "npm:bs58@6.0.0";
-import { parseSwap, researchMetrics, assess, rankWatch, poolSwapSide, discoveryVerdict, historyTooShort, liveBuyDecision, liveSellAmount, LIVE_DEFAULTS, entryCheck, parseKolscan, pickTopDaily, TOP_DAILY_ENTRY, TOP_DAILY_DEFAULTS, earlyBuyShare, ENTRY_DEFAULTS, copyRules, riskExit, traderScore, SCORE_RULES, needsRug, WSOL, USDC, USDT } from "./lib.ts";
+import { looksLikeSwap, parseSwap, researchMetrics, assess, rankWatch, poolSwapSide, discoveryVerdict, historyTooShort, liveBuyDecision, liveSellAmount, LIVE_DEFAULTS, entryCheck, parseKolscan, pickTopDaily, TOP_DAILY_ENTRY, TOP_DAILY_DEFAULTS, earlyBuyShare, ENTRY_DEFAULTS, copyRules, riskExit, traderScore, SCORE_RULES, needsRug, WSOL, USDC, USDT } from "./lib.ts";
 import type { PoolAgg, LiveCfg, EntryRules, RugInfo, TopDailyRules } from "./lib.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
@@ -1773,6 +1773,80 @@ async function syncHeliusWebhook(addresses: string[]) {
 // recorded straight from it, without first re-reading every wallet's history over RPC. That saves
 // roughly a second per copy. recordTrade() is idempotent per (signature, wallet), so the cursor run
 // that follows only confirms what was already recorded, and remains the backup if this path fails.
+// ---------- real-time listener: Solana's own websocket, free (owner priority: copies in 1-2 s) ----------
+// Helius webhooks need paid credits. Solana's public websocket pushes a log notification the moment a
+// transaction mentioning a watched wallet is confirmed. One run holds the socket for ~57 s and pg_cron
+// starts one every minute. Swap-looking notifications (looksLikeSwap) are fetched and fed into the same
+// fast path the webhook uses, so dedupe, paper and live behave exactly as before. A wallet flooding more
+// than 60 notifications in 10 s (spam transfers) is unsubscribed for the run; the minute poll stays the
+// backup for everything. SOLANA_WS_URL may point at a keyed provider's websocket instead.
+const WS_URL = () => Deno.env.get("SOLANA_WS_URL") || "wss://api.mainnet-beta.solana.com";
+async function listenOnce(maxMs = 57_000) {
+  const started = Date.now();
+  const { data: wallets } = await db.from("sol_wallets").select("address").eq("status", "active");
+  const addrs = (wallets ?? []).map((w: any) => w.address as string);
+  const stats: any = { wallets: addrs.length, subscribed: 0, notifications: 0, swaps: 0, fetched: 0, recorded: 0, muted: [] as string[], lat: [] as number[], errors: [] as string[] };
+  if (!addrs.length) return stats;
+  const reqToAddr = new Map<number, string>(), subToAddr = new Map<number, string>();
+  const perAddr: Record<string, { n: number; t: number }> = {};
+  const seen = new Set<string>();
+  const inflight: Promise<unknown>[] = [];
+  await new Promise<void>((resolve) => {
+    let ws: WebSocket;
+    try { ws = new WebSocket(WS_URL()); } catch (e) { stats.errors.push(clean(e)); resolve(); return; }
+    const timer = setTimeout(() => { try { ws.close(); } catch { /* closing */ } resolve(); }, maxMs);
+    ws.onopen = () => {
+      stats.open_ms = Date.now() - started;
+      addrs.forEach((a, i) => {
+        reqToAddr.set(i + 1, a);
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "logsSubscribe", params: [{ mentions: [a] }, { commitment: "confirmed" }] }));
+      });
+    };
+    ws.onmessage = (ev) => {
+      let m: any;
+      try { m = JSON.parse(String(ev.data)); } catch { return; }
+      if (m.id != null && reqToAddr.has(m.id)) {
+        if (typeof m.result === "number") { subToAddr.set(m.result, reqToAddr.get(m.id)!); stats.subscribed++; }
+        else stats.errors.push(`subscribe: ${JSON.stringify(m.error ?? m).slice(0, 120)}`);
+        return;
+      }
+      const v = m.params?.result?.value;
+      if (!v) return;
+      stats.notifications++;
+      const addr = subToAddr.get(m.params.subscription);
+      if (addr) {
+        const p = (perAddr[addr] ??= { n: 0, t: Date.now() });
+        if (Date.now() - p.t > 10_000) { p.n = 0; p.t = Date.now(); }
+        if (++p.n > 60 && !stats.muted.includes(addr)) {
+          stats.muted.push(addr);
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1_000_000 + stats.muted.length, method: "logsUnsubscribe", params: [m.params.subscription] }));
+        }
+      }
+      if (v.err || !v.signature || seen.has(v.signature) || !looksLikeSwap(v.logs)) return;
+      seen.add(v.signature);
+      stats.swaps++;
+      const recv = Date.now();
+      inflight.push((async () => {
+        let tx: any = null;
+        for (let i = 0; i < 6 && !tx; i++) { tx = await getTx(v.signature).catch(() => null); if (!tx) await sleep(250); }
+        if (!tx) return;
+        stats.fetched++;
+        if (tx.blockTime) stats.lat.push(Math.round((recv - tx.blockTime * 1000) / 100) / 10);
+        stats.recorded += await fastPathFromWebhook([tx], recv).catch((e) => { stats.errors.push(clean(e)); return 0; });
+      })());
+    };
+    ws.onerror = (e: any) => { stats.errors.push(`ws: ${clean(e?.message ?? e)}`); };
+    ws.onclose = (e) => { stats.closed = `${e.code} ${e.reason ?? ""}`.trim(); clearTimeout(timer); resolve(); };
+  });
+  await Promise.race([Promise.all(inflight), sleep(20_000)]);
+  stats.ms = Date.now() - started;
+  const sorted = [...stats.lat].sort((a: number, b: number) => a - b);
+  stats.notify_lag_s_median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+  stats.errors = stats.errors.slice(0, 5);
+  await setRow("listener", { ...stats, lat: stats.lat.slice(-30), at: new Date().toISOString() });
+  return stats;
+}
+
 async function fastPathFromWebhook(payload: any, recvAt: number = Date.now()): Promise<number> {
   const txs: any[] = Array.isArray(payload) ? payload : payload ? [payload] : [];
   if (!txs.length) return 0;
@@ -1857,6 +1931,10 @@ Deno.serve(async (req) => {
       const rt = (globalThis as any).EdgeRuntime;
       if (rt?.waitUntil) rt.waitUntil(job); else await job;
       return json({ ok: true });
+    }
+    if (path === "/listen") {
+      if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);
+      return json(await listenOnce(Math.min(57_000, Number(url.searchParams.get("ms") ?? 57_000))));
     }
     if (path === "/tick") {
       if (req.headers.get("x-cron-secret") !== secrets.cron_secret) return json({ error: "unauthorized" }, 401);

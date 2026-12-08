@@ -455,6 +455,22 @@ export function traderScore(closed: { realized: number; cost: number; closedAt: 
   };
 }
 
+// ---------- real-time listener: which websocket log notifications are worth fetching ----------
+// Copy-traded wallets receive floods of spam transfers (one top trader got >10,000 transactions between
+// two minute checks). A swap's program logs name a swap/buy/sell instruction or a DEX program; a plain
+// token transfer's do not. Only those are fetched; the minute poll stays as the backup for anything missed.
+export const SWAP_LOG_HINTS = [
+  "Instruction: Swap", "Instruction: SwapV2", "Instruction: Buy", "Instruction: Sell", "Instruction: Route",
+  "Instruction: SharedAccountsRoute", "Instruction: ExactOutRoute", "Instruction: SwapBaseInput", "Instruction: SwapBaseOutput",
+  "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", // Jupiter v6
+  "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA", // Pump.fun AMM (PumpSwap)
+  "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P", // Pump.fun bonding curve
+];
+export function looksLikeSwap(logs: string[] | null | undefined): boolean {
+  if (!logs?.length) return false;
+  return logs.some((l) => SWAP_LOG_HINTS.some((h) => l.includes(h)));
+}
+
 // ---------- strategy B: "top daily" (owner decision 2026-12-01) ----------
 // Copy the day's most profitable traders on the Kolscan daily leaderboard, as fast as we can, with only
 // the rug check in the way (their edge is early entries into new coins, which the research strategy's
