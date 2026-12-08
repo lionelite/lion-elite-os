@@ -1,0 +1,5 @@
+{
+  "note": "Clinic (wholesale) prices used by lib/outreach/clinic-savings-audit.js. Owner fills unitPrice in USD per unit. A product left out is shown to the clinic as 'quote to follow', never guessed.",
+  "updatedAt": null,
+  "items": []
+}
