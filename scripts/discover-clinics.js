@@ -27,7 +27,7 @@
 
 const fs = require('fs');
 const { DEFAULT_AREAS } = require('../lib/discovery/discovery-run');
-const { fetchClinicListings } = require('../lib/discovery/clinic-overpass');
+const { fetchClinicListings, US_STATES } = require('../lib/discovery/clinic-overpass');
 const { safeCrawlClinicSite, judgeEmail, mapPool } = require('../lib/discovery/clinic-site-crawl');
 const { clinicRelevance } = require('../lib/contacts/clinic-targeting');
 const { normalizeDomain } = require('../lib/email-enrichment');
@@ -38,6 +38,9 @@ const SERVICE_URL = String(process.env.SERVICE_URL || '').replace(/\/$/, '');
 const BUDGET_MS = Number(process.env.DISCOVERY_BUDGET_MINUTES || 100) * 60_000;
 const MAX_CRAWLS = Number(process.env.DISCOVERY_MAX_CRAWLS_PER_METRO || 150);
 const CONCURRENCY = Number(process.env.DISCOVERY_CRAWL_CONCURRENCY || 10);
+// quality (default): statewide search for clinics whose names say weight
+// loss / hormones / IV / med spa / longevity. metros: the original city boxes.
+const MODE = String(process.env.DISCOVERY_MODE || 'quality').toLowerCase() === 'metros' ? 'metros' : 'quality';
 const MAX_METROS = Number(process.env.DISCOVERY_MAX_METROS || (DRY_RUN ? 2 : 0)) || Infinity;
 const METRO_SPACING_MS = 3000;
 
@@ -85,8 +88,13 @@ async function main() {
   const state = DRY_RUN
     ? { date: startedAt.toISOString().slice(0, 10), storedToday: 0, target: 200, cursor: 0, areas: DEFAULT_AREAS, userAgent: discoveryUserAgent() }
     : await post('/run/clinic-discovery/state', {});
-  const areas = state.areas;
-  console.log(`[discover] ${state.date}: ${state.storedToday}/${state.target} stored today; starting at metro ${state.cursor} (${areas[state.cursor].label}) of ${areas.length}${DRY_RUN ? ' [dry run]' : ''}`);
+  // Quality mode walks the states in its own rotation (each two-hour slot
+  // starts 4 states further on), so it never moves the service's metro cursor:
+  // /store only advances that cursor for an integer areaIndex.
+  const quality = MODE === 'quality';
+  const areas = quality ? US_STATES : state.areas;
+  if (quality) state.cursor = (Math.floor(startedAt.getTime() / 7_200_000) * 4) % US_STATES.length;
+  console.log(`[discover] ${state.date} [${MODE}]: ${state.storedToday}/${state.target} stored today; starting at ${areas[state.cursor].label} (${state.cursor + 1} of ${areas.length})${DRY_RUN ? ' [dry run]' : ''}`);
 
   const totals = { queried: 0, queryFailed: 0, found: 0, withWebsite: 0, excludedTrade: 0, notTargeted: 0, alreadyKnown: 0,
     crawled: 0, siteUnreachable: 0, withEmail: 0, personalRefused: 0, withPhone: 0, withLeader: 0, stored: 0, duplicates: 0, refusedByService: {} };
@@ -169,7 +177,7 @@ async function main() {
     if (DRY_RUN) {
       console.log(`[discover]   would store ${candidates.length}: ${candidates.slice(0, 8).map(c => `${c.name} <${c.email}>${c.leader ? ` (${c.leader.role}: ${c.leader.name})` : ''}`).join('; ')}`);
     } else {
-      const stored = await post('/run/clinic-discovery/store', { area: area.label, areaIndex: index, candidates, noEmailDomains });
+      const stored = await post('/run/clinic-discovery/store', { area: area.label, areaIndex: quality ? null : index, candidates, noEmailDomains });
       m.stored = stored.stored;
       totals.stored += stored.stored;
       totals.duplicates += stored.duplicates;

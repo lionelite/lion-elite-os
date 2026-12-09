@@ -18,9 +18,18 @@ on:
   workflow_dispatch:
     inputs:
       max_metros:
-        description: 'Stop after this many metros (blank = all 50)'
+        description: 'Stop after this many areas (blank = all)'
         required: false
         default: ''
+      mode:
+        description: 'quality = statewide search for weight loss / hormone / IV / med spa / longevity clinics; metros = the city boxes'
+        type: choice
+        options: [quality, metros]
+        default: quality
+      dry_run:
+        description: 'Search and crawl but store nothing'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,4 +68,5 @@ jobs:
           DISCOVERY_BUDGET_MINUTES: '100'
           DISCOVERY_CRAWL_CONCURRENCY: '20'
           DISCOVERY_MAX_METROS: ${{ github.event.inputs.max_metros }}
-        run: node scripts/discover-clinics.js
+          DISCOVERY_MODE: ${{ github.event.inputs.mode || 'quality' }}
+        run: node scripts/discover-clinics.js ${{ github.event.inputs.dry_run == 'true' && '--dry-run' || '' }}
