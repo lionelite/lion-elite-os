@@ -27,7 +27,7 @@
 
 const fs = require('fs');
 const { DEFAULT_AREAS } = require('../lib/discovery/discovery-run');
-const { fetchClinicListings, US_STATES } = require('../lib/discovery/clinic-overpass');
+const { fetchClinicListings, QUALITY_TILES } = require('../lib/discovery/clinic-overpass');
 const { safeCrawlClinicSite, judgeEmail, mapPool } = require('../lib/discovery/clinic-site-crawl');
 const { clinicRelevance } = require('../lib/contacts/clinic-targeting');
 const { normalizeDomain } = require('../lib/email-enrichment');
@@ -88,12 +88,18 @@ async function main() {
   const state = DRY_RUN
     ? { date: startedAt.toISOString().slice(0, 10), storedToday: 0, target: 200, cursor: 0, areas: DEFAULT_AREAS, userAgent: discoveryUserAgent() }
     : await post('/run/clinic-discovery/state', {});
-  // Quality mode walks the states in its own rotation (each two-hour slot
-  // starts 4 states further on), so it never moves the service's metro cursor:
-  // /store only advances that cursor for an integer areaIndex.
+  // Quality mode walks the tile grid in its own rotation: each two-hour slot
+  // takes the next twelfth, so the whole country is swept once a day. It never
+  // moves the service's metro cursor (/store only advances it for an integer
+  // areaIndex).
   const quality = MODE === 'quality';
-  const areas = quality ? US_STATES : state.areas;
-  if (quality) state.cursor = (Math.floor(startedAt.getTime() / 7_200_000) * 4) % US_STATES.length;
+  const areas = quality ? QUALITY_TILES.map(t => ({ ...t, quality: true })) : state.areas;
+  const perSlot = Math.ceil(QUALITY_TILES.length / 12);
+  if (quality) {
+    const start = process.env.DISCOVERY_QUALITY_START;
+    state.cursor = start ? Number(start) % areas.length : (Math.floor(startedAt.getTime() / 7_200_000) % 12) * perSlot;
+  }
+  const areaLimit = quality && MAX_METROS === Infinity ? perSlot : MAX_METROS;
   console.log(`[discover] ${state.date} [${MODE}]: ${state.storedToday}/${state.target} stored today; starting at ${areas[state.cursor].label} (${state.cursor + 1} of ${areas.length})${DRY_RUN ? ' [dry run]' : ''}`);
 
   const totals = { queried: 0, queryFailed: 0, found: 0, withWebsite: 0, excludedTrade: 0, notTargeted: 0, alreadyKnown: 0,
@@ -105,7 +111,7 @@ async function main() {
   for (let step = 0; step < areas.length; step += 1) {
     if (storedToday >= state.target) { stopReason = `daily target reached (${storedToday}/${state.target})`; break; }
     if (Date.now() > deadline) { stopReason = 'time budget spent'; break; }
-    if (step >= MAX_METROS) { stopReason = `metro limit ${MAX_METROS}`; break; }
+    if (step >= areaLimit) { stopReason = `area limit ${areaLimit}`; break; }
     const index = (state.cursor + step) % areas.length;
     const area = areas[index];
     const m = { area: area.label, queried: 1, found: 0, withWebsite: 0, targeted: 0, known: 0, crawled: 0, withEmail: 0, stored: 0, error: null };
