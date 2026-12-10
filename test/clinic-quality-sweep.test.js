@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { QUALITY_NAME_REGEX, QUALITY_TILES, buildQualitySweepQuery } = require('../lib/discovery/clinic-overpass');
+const { QUALITY_NAME_REGEX, qualityTiles, buildQualityTiles, buildQualitySweepQuery } = require('../lib/discovery/clinic-overpass');
 
 const matches = name => new RegExp(QUALITY_NAME_REGEX, 'i').test(name);
 
@@ -19,13 +19,21 @@ test('quality names: look-alikes and chemo infusion centers do not', () => {
   }
 });
 
-test('the tile grid covers the lower 48 plus Hawaii and Anchorage, each a valid box', () => {
-  assert.ok(QUALITY_TILES.length > 1400);
-  assert.equal(new Set(QUALITY_TILES.map(t => t.label)).size, QUALITY_TILES.length);
-  const covers = (lat, lon) => QUALITY_TILES.some(t => lat >= t.south && lat < t.north && lon >= t.west && lon < t.east);
-  for (const [lat, lon] of [[25.77, -80.19], [47.61, -122.33], [44.98, -93.27], [32.78, -96.8], [21.31, -157.86], [61.22, -149.9]]) {
+test('tiles are half-degree boxes around every metro, with no duplicates', () => {
+  const tiles = qualityTiles();
+  assert.ok(tiles.length > 100);
+  assert.equal(new Set(tiles.map(t => t.label)).size, tiles.length);
+  for (const t of tiles) assert.ok(t.north - t.south <= 0.5 + 1e-9 && t.east - t.west <= 0.5 + 1e-9, t.label);
+  const covers = (lat, lon) => tiles.some(t => lat >= t.south && lat < t.north && lon >= t.west && lon < t.east);
+  // Miami metro plus Boca Raton and Homestead, LA plus Irvine: the suburbs the metro boxes miss.
+  for (const [lat, lon] of [[25.77, -80.19], [26.36, -80.08], [25.47, -80.48], [34.05, -118.24], [33.68, -117.83]]) {
     assert.ok(covers(lat, lon), `${lat},${lon}`);
   }
+});
+
+test('buildQualityTiles merges overlapping metros', () => {
+  const box = { south: 25.7, west: -80.3, north: 25.9, east: -80.1 };
+  assert.equal(buildQualityTiles([box, box]).length, buildQualityTiles([box]).length);
 });
 
 test('the tile query is a bbox query with the name filter and a website on every statement', () => {

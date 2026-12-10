@@ -27,7 +27,7 @@
 
 const fs = require('fs');
 const { DEFAULT_AREAS } = require('../lib/discovery/discovery-run');
-const { fetchClinicListings, QUALITY_TILES } = require('../lib/discovery/clinic-overpass');
+const { fetchClinicListings, qualityTiles } = require('../lib/discovery/clinic-overpass');
 const { safeCrawlClinicSite, judgeEmail, mapPool } = require('../lib/discovery/clinic-site-crawl');
 const { clinicRelevance } = require('../lib/contacts/clinic-targeting');
 const { normalizeDomain } = require('../lib/email-enrichment');
@@ -88,13 +88,14 @@ async function main() {
   const state = DRY_RUN
     ? { date: startedAt.toISOString().slice(0, 10), storedToday: 0, target: 200, cursor: 0, areas: DEFAULT_AREAS, userAgent: discoveryUserAgent() }
     : await post('/run/clinic-discovery/state', {});
-  // Quality mode walks the tile grid in its own rotation: each two-hour slot
-  // takes the next twelfth, so the whole country is swept once a day. It never
+  // Quality mode walks the tiles around every metro in its own rotation: each
+  // two-hour slot takes the next twelfth, so all of them are swept once a day. It never
   // moves the service's metro cursor (/store only advances it for an integer
   // areaIndex).
   const quality = MODE === 'quality';
-  const areas = quality ? QUALITY_TILES.map(t => ({ ...t, quality: true })) : state.areas;
-  const perSlot = Math.ceil(QUALITY_TILES.length / 12);
+  const tiles = qualityTiles();
+  const areas = quality ? tiles.map(t => ({ ...t, quality: true })) : state.areas;
+  const perSlot = Math.ceil(tiles.length / 12);
   if (quality) {
     const start = process.env.DISCOVERY_QUALITY_START;
     state.cursor = start ? Number(start) % areas.length : (Math.floor(startedAt.getTime() / 7_200_000) % 12) * perSlot;
