@@ -249,3 +249,40 @@ test('clear medical supply targets remain high fit', () => {
     assert.equal(clinicRelevance({ name, category: 'clinic' }).tier, 'high', name);
   }
 });
+
+// Dec 12: physio, chiro, massage and counselling clinics got 162 sends between
+// Dec 7 and Dec 11 and no interested reply; the owner dropped them from the
+// daily send, keeping chiro clinics that offer hormone care.
+test('physio, chiro, massage and counselling clinics are dropped', () => {
+  for (const business of [
+    { name: 'Avenue Physio', category: 'clinic' },
+    { name: 'Physiothérapie Solution Active Verdun', category: 'clinic' },
+    { name: 'Axiom Chiro', category: 'clinic' },
+    { name: 'Cabbagetown Chiropratic & Massage Clinic', category: 'clinic' },
+    { name: 'Clinique chiropratique Monkland', category: 'clinic' },
+    { name: 'Massage Works', category: 'clinic' },
+    { name: 'Curio Counselling', category: 'clinic' },
+    { name: 'Clinique Dr Bita Inc., Psychologues', category: 'clinic' },
+    { name: 'Ascent Health & Sport Therapy', category: 'clinic', osmTag: 'healthcare=physiotherapist' },
+    { name: 'Berri Healthy', category: 'clinic', osmTag: 'healthcare=alternative', speciality: 'massage_therapy' },
+    { name: 'Recovery Wellness Physio', category: 'clinic' }
+  ]) {
+    assert.equal(clinicRelevance(business).tier, 'exclude', `${business.name} should be dropped`);
+  }
+});
+
+test('a chiro clinic that offers hormone care is kept', () => {
+  const byName = clinicRelevance({ name: 'Summit Chiropractic & Hormone Center', category: 'clinic' });
+  assert.equal(byName.tier, 'high');
+  const bySite = clinicRelevance({ name: 'Axiom Chiro', category: 'clinic', siteSignals: ['hormone', 'functional medicine'] });
+  assert.equal(bySite.tier, 'high');
+  assert.match(bySite.reasons[0], /hormone care/);
+  // The exception is chiro only.
+  assert.equal(clinicRelevance({ name: 'Avenue Physio', category: 'clinic', siteSignals: ['hormone'] }).tier, 'exclude');
+});
+
+test('physiology and a named med spa are not caught by the practice-type rule', () => {
+  assert.equal(clinicRelevance({ name: 'Optimal Physiology Hormone Clinic', category: 'clinic' }).tier, 'high');
+  assert.equal(clinicRelevance({ name: 'Bliss Med Spa & Massage', category: 'med-spa' }).tier, 'high');
+  assert.equal(clinicRelevance({ name: 'Britannia Medical Clinic', category: 'clinic' }).tier, 'medium');
+});
