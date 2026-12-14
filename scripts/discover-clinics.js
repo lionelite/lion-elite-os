@@ -27,7 +27,7 @@
 
 const fs = require('fs');
 const { CLINIC_AREAS } = require('../lib/discovery/clinic-metros');
-const { fetchClinicListings } = require('../lib/discovery/clinic-overpass');
+const { fetchClinicListings, createMirrorHealth } = require('../lib/discovery/clinic-overpass');
 const { safeCrawlClinicSite, judgeEmail, mapPool } = require('../lib/discovery/clinic-site-crawl');
 const { clinicRelevance } = require('../lib/contacts/clinic-targeting');
 const { normalizeDomain } = require('../lib/email-enrichment');
@@ -97,6 +97,7 @@ async function main() {
   const totals = { skippedRecent: 0, queried: 0, queryFailed: 0, found: 0, withWebsite: 0, excludedTrade: 0, notTargeted: 0, alreadyKnown: 0,
     crawled: 0, siteUnreachable: 0, withEmail: 0, personalRefused: 0, withPhone: 0, withLeader: 0, stored: 0, duplicates: 0, refusedByService: {} };
   const metros = [];
+  const mirrorHealth = createMirrorHealth();
   let storedToday = state.storedToday;
   let stopReason = 'all metros searched';
 
@@ -113,7 +114,7 @@ async function main() {
 
     let listings;
     try {
-      const answer = await fetchClinicListings({ area, rotation: index, userAgent: state.userAgent, logger: { warn: s => console.log(`[discover]   ${s}`) } });
+      const answer = await fetchClinicListings({ area, rotation: index, health: mirrorHealth, userAgent: state.userAgent, logger: { warn: s => console.log(`[discover]   ${s}`) } });
       listings = answer.listings;
       m.found = answer.counts.named;
       m.withWebsite = answer.counts.withWebsite;
@@ -196,6 +197,8 @@ async function main() {
     + `not targeted ${totals.notTargeted}, excluded trades ${totals.excludedTrade}, webmail refused ${totals.personalRefused}, duplicates ${totals.duplicates}, `
     + `with phone ${totals.withPhone}, with owner/director ${totals.withLeader}; today ${storedToday}/${state.target}`;
   console.log(line);
+  console.log(`[discover] mirrors: ${Object.entries(mirrorHealth.stats).map(([m, s]) => `${new URL(m).hostname} ok ${s.ok} failed ${s.failed}`).join(', ')}`);
+  totals.mirrors = Object.fromEntries(Object.entries(mirrorHealth.stats).map(([m, s]) => [new URL(m).hostname, s]));
 
   if (!DRY_RUN) {
     const logged = await post('/run/clinic-discovery/log', { totals: { ...totals, stopReason }, metros, startedAt: startedAt.toISOString() }).catch(e => ({ error: e.message }));

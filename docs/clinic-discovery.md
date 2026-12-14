@@ -154,6 +154,16 @@ the targeted sites were already on record. Four changes:
 OpenStreetMap is still a finite source. Once these 149 boxes are worked, new
 clinics will slow down again.
 
+**Overpass mirrors (2026-12-14).** On the first run over the 149 boxes, 25 of
+51 queries failed. overpass-api.de answered 25 times, overpass.kumi.systems
+answered once, and overpass.private.coffee never answered. The last two sent
+back an XML error page 122 times. A mirror that fails 3 times in a row is now
+benched for the rest of the run (`createMirrorHealth` in `clinic-overpass.js`),
+so the remaining retries go to the mirror that answers. A non-JSON answer is
+logged with the server's own message (for example `rate_limited` or `out of
+memory`) instead of a JSON parse error. Each run logs a per-mirror ok/failed
+count, which is also stored in `summary.totals.mirrors`.
+
 ## Bluesky scanners
 
 `start.js` no longer starts the Bluesky listener. `monitor.js` no longer writes
