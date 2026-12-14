@@ -127,6 +127,33 @@ Once every metro has been crawled, later passes mostly return `already known`.
 A site with no e-mail is checked again after 30 days. Growth beyond that needs
 more metros or another free directory source.
 
+## Second widening (2026-12-14)
+
+By December the first 50 metro boxes were mined out. Each pass searched all 50
+metros, found about 4,000 listings, and stored 0–3 new clinics, because 743 of
+the targeted sites were already on record. Four changes:
+
+- **149 search boxes** (`lib/discovery/clinic-metros.js`): the original 50 plus
+  99 new ones. The new boxes cover the suburb rings around existing metros
+  (Plano, Alpharetta, Bellevue, Irvine, Kendall and others) and US metros that
+  were never searched. They are the same size as the existing boxes.
+- **Low-tier clinics are kept.** Since the owner's Dec 3 decision every tier
+  except `exclude` is eligible to email
+  (`lib/outreach/clinic-qualification.js`). Discovery used to drop low-tier
+  clinics, so it filtered harder than the send gate. The crawl still goes high,
+  then medium, then low.
+- **Recently searched metros are skipped.** The service keeps a last-searched
+  time per metro (`app_settings.clinic_discovery_metro_searched`), and a pass
+  skips any metro searched within 7 days (`CLINIC_DISCOVERY_RESEARCH_DAYS`).
+  Re-querying mined-out metros cost about 600 Overpass queries a week and
+  probably added to the load that made a third of queries fail.
+- **Unreachable sites wait 30 days** like sites with no email. Before this
+  change they were re-crawled on every pass, and they made up 108 of the 148
+  crawls on 2026-12-14.
+
+OpenStreetMap is still a finite source. Once these 149 boxes are worked, new
+clinics will slow down again.
+
 ## Bluesky scanners
 
 `start.js` no longer starts the Bluesky listener. `monitor.js` no longer writes

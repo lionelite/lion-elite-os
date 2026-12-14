@@ -26,7 +26,7 @@
  */
 
 const fs = require('fs');
-const { DEFAULT_AREAS } = require('../lib/discovery/discovery-run');
+const { CLINIC_AREAS } = require('../lib/discovery/clinic-metros');
 const { fetchClinicListings } = require('../lib/discovery/clinic-overpass');
 const { safeCrawlClinicSite, judgeEmail, mapPool } = require('../lib/discovery/clinic-site-crawl');
 const { clinicRelevance } = require('../lib/contacts/clinic-targeting');
@@ -83,12 +83,18 @@ async function main() {
   const startedAt = new Date();
   const deadline = Date.now() + BUDGET_MS;
   const state = DRY_RUN
-    ? { date: startedAt.toISOString().slice(0, 10), storedToday: 0, target: 200, cursor: 0, areas: DEFAULT_AREAS, userAgent: discoveryUserAgent() }
+    ? { date: startedAt.toISOString().slice(0, 10), storedToday: 0, target: 200, cursor: 0, areas: CLINIC_AREAS, searched: {}, researchAfterDays: 7, userAgent: discoveryUserAgent() }
     : await post('/run/clinic-discovery/state', {});
   const areas = state.areas;
   console.log(`[discover] ${state.date}: ${state.storedToday}/${state.target} stored today; starting at metro ${state.cursor} (${areas[state.cursor].label}) of ${areas.length}${DRY_RUN ? ' [dry run]' : ''}`);
 
-  const totals = { queried: 0, queryFailed: 0, found: 0, withWebsite: 0, excludedTrade: 0, notTargeted: 0, alreadyKnown: 0,
+  // Metros searched successfully within researchAfterDays are skipped without a
+  // query. An older service sends no `searched` map, so nothing is skipped.
+  const searched = state.searched || {};
+  const freshMs = Number(state.researchAfterDays ?? 7) * 86_400_000;
+  const isFresh = label => Boolean(searched[label]) && Date.now() - Date.parse(searched[label]) < freshMs;
+
+  const totals = { skippedRecent: 0, queried: 0, queryFailed: 0, found: 0, withWebsite: 0, excludedTrade: 0, notTargeted: 0, alreadyKnown: 0,
     crawled: 0, siteUnreachable: 0, withEmail: 0, personalRefused: 0, withPhone: 0, withLeader: 0, stored: 0, duplicates: 0, refusedByService: {} };
   const metros = [];
   let storedToday = state.storedToday;
@@ -97,9 +103,10 @@ async function main() {
   for (let step = 0; step < areas.length; step += 1) {
     if (storedToday >= state.target) { stopReason = `daily target reached (${storedToday}/${state.target})`; break; }
     if (Date.now() > deadline) { stopReason = 'time budget spent'; break; }
-    if (step >= MAX_METROS) { stopReason = `metro limit ${MAX_METROS}`; break; }
+    if (totals.queried >= MAX_METROS) { stopReason = `metro limit ${MAX_METROS}`; break; }
     const index = (state.cursor + step) % areas.length;
     const area = areas[index];
+    if (isFresh(area.label)) { totals.skippedRecent += 1; continue; }
     const m = { area: area.label, queried: 1, found: 0, withWebsite: 0, targeted: 0, known: 0, crawled: 0, withEmail: 0, stored: 0, error: null };
     totals.queried += 1;
     if (step > 0) await sleep(METRO_SPACING_MS);
@@ -122,11 +129,14 @@ async function main() {
     totals.found += m.found;
     totals.withWebsite += m.withWebsite;
 
-    // Targeting first, so the crawl budget goes to clinics that could be sent to.
+    // Every tier except `exclude` is eligible to e-mail (owner's call, Dec 3), so
+    // only excluded practices are dropped. The crawl budget goes high, then
+    // medium, then low.
+    const TIER_RANK = { high: 0, medium: 1, low: 2 };
     const ranked = listings
       .map(l => ({ ...l, tier: clinicRelevance({ name: l.name, website: l.website, category: l.category }).tier }))
-      .filter(l => { if (l.tier === 'high' || l.tier === 'medium') return true; totals.notTargeted += 1; return false; })
-      .sort((a, b) => (a.tier === b.tier ? 0 : a.tier === 'high' ? -1 : 1));
+      .filter(l => { if (l.tier !== 'exclude') return true; totals.notTargeted += 1; return false; })
+      .sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier]);
     // One crawl per site even when a chain lists several branches.
     const bySite = new Map();
     for (const l of ranked) { const d = normalizeDomain(l.website); if (d && !bySite.has(d)) bySite.set(d, l); }
@@ -142,9 +152,10 @@ async function main() {
     const crawled = await mapPool(toCrawl, CONCURRENCY, async listing => ({ listing, site: await safeCrawlClinicSite({ website: listing.website, userAgent: state.userAgent }) }));
     const candidates = [];
     const noEmailDomains = [];
+    const unreachableDomains = [];
     for (const { listing, site } of crawled) {
       m.crawled += 1;
-      if (!site.ok) { totals.siteUnreachable += 1; continue; }
+      if (!site.ok) { totals.siteUnreachable += 1; if (site.domain) unreachableDomains.push(site.domain); continue; }
       totals.personalRefused += site.refused.personal_webmail || 0;
       let email = site.email;
       let emailSource = site.emailSource;
@@ -169,7 +180,7 @@ async function main() {
     if (DRY_RUN) {
       console.log(`[discover]   would store ${candidates.length}: ${candidates.slice(0, 8).map(c => `${c.name} <${c.email}>${c.leader ? ` (${c.leader.role}: ${c.leader.name})` : ''}`).join('; ')}`);
     } else {
-      const stored = await post('/run/clinic-discovery/store', { area: area.label, areaIndex: index, candidates, noEmailDomains });
+      const stored = await post('/run/clinic-discovery/store', { area: area.label, areaIndex: index, candidates, noEmailDomains, unreachableDomains });
       m.stored = stored.stored;
       totals.stored += stored.stored;
       totals.duplicates += stored.duplicates;
@@ -180,7 +191,7 @@ async function main() {
     console.log(`[discover] ${area.label}: queried 1 (${m.mirror}), found ${m.found}, with website ${m.withWebsite}, targeted ${m.targeted}, already known ${m.known}, crawled ${m.crawled}, with email ${m.withEmail}, stored ${m.stored} → today ${storedToday}/${state.target}`);
   }
 
-  const line = `[discover] RUN ${stopReason}: queried ${totals.queried} (failed ${totals.queryFailed}), found ${totals.found}, with website ${totals.withWebsite}, `
+  const line = `[discover] RUN ${stopReason}: skipped ${totals.skippedRecent} searched within ${state.researchAfterDays ?? 7} days, queried ${totals.queried} (failed ${totals.queryFailed}), found ${totals.found}, with website ${totals.withWebsite}, `
     + `with email ${totals.withEmail}, stored ${totals.stored} | crawled ${totals.crawled}, unreachable ${totals.siteUnreachable}, already known ${totals.alreadyKnown}, `
     + `not targeted ${totals.notTargeted}, excluded trades ${totals.excludedTrade}, webmail refused ${totals.personalRefused}, duplicates ${totals.duplicates}, `
     + `with phone ${totals.withPhone}, with owner/director ${totals.withLeader}; today ${storedToday}/${state.target}`;
