@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  MIRRORS, buildClinicQuery, parseClinicListings, fetchClinicListings, categoryFor
+  MIRRORS, buildClinicQuery, parseClinicListings, fetchClinicListings, categoryFor, createMirrorHealth, describeNonJson
 } = require('../lib/discovery/clinic-overpass');
 const {
   crawlClinicSite, safeCrawlClinicSite, judgeEmail, leaderOnPage, emailsOnPage, phonesOnPage, normalisePhone, mapPool
@@ -56,7 +56,7 @@ test('fetch: rotates mirrors from the metro index, backs off exponentially, hono
   const responses = [
     { ok: false, status: 504, headers: { get: () => null } },
     { ok: false, status: 429, headers: { get: k => (k === 'retry-after' ? '30' : null) } },
-    { ok: true, status: 200, json: async () => ({ elements: [{ type: 'node', id: 9, tags: { name: 'Vital IV Lounge', amenity: 'clinic', website: 'https://vitaliv.com' } }] }) }
+    { ok: true, status: 200, text: async () => JSON.stringify({ elements: [{ type: 'node', id: 9, tags: { name: 'Vital IV Lounge', amenity: 'clinic', website: 'https://vitaliv.com' } }] }) }
   ];
   const result = await fetchClinicListings({
     area, rotation: 1, logger: quiet, userAgent: 'UA (ops@example.com)',
@@ -221,4 +221,40 @@ test('crawl parsing stays fast on pages with huge inline images (regression: 202
   assert.deepEqual(extractAddresses('write to Info@GlowClinic.com. or x@y'), ['info@glowclinic.com']);
   assert.ok(emails.includes('info@glowclinic.com'), 'contact details after a huge inline image survive the scrub');
   assert.deepEqual(leaderOnPage(scrubbed), { name: 'Ana Ruiz', role: 'Medical Director', credential: 'MD' });
+});
+
+test('fetch: an XML error page is reported by its message, not as a JSON parse error', async () => {
+  const xml = '<?xml version="1.0"?><osm><remark> runtime error: Query run out of memory using about 2048 MB of RAM. </remark></osm>';
+  await assert.rejects(
+    fetchClinicListings({ area, maxAttempts: 1, logger: quiet, sleepImpl: async () => {},
+      fetchImpl: async () => ({ ok: true, status: 200, text: async () => xml }) }),
+    err => /non-JSON answer: runtime error: Query run out of memory/.test(err.attempts[0].outcome)
+  );
+  assert.equal(describeNonJson('<html><body><p><strong style="color:#FF0000">Error</strong>: rate_limited </p></body></html>'), 'rate_limited');
+});
+
+test('mirror health: a mirror failing 3 times in a row is benched for the rest of the run', async () => {
+  const health = createMirrorHealth();
+  const [good, bad1, bad2] = MIRRORS;
+  const calls = [];
+  const fetchImpl = async url => {
+    calls.push(url);
+    if (url === good) return { ok: true, status: 200, text: async () => JSON.stringify({ elements: [] }) };
+    return { ok: true, status: 200, text: async () => '<?xml version="1.0"?><osm><remark>rate_limited</remark></osm>' };
+  };
+  // Metros that start on the failing mirrors. Each bad mirror needs three
+  // straight failures; once one is benched the pool shrinks, so this takes four.
+  for (let i = 0; i < 4; i += 1) {
+    await fetchClinicListings({ area, rotation: 1, health, logger: quiet, sleepImpl: async () => {}, fetchImpl });
+  }
+  assert.ok(health.usable().length === 1 && health.usable()[0] === good, `benched: ${health.usable()}`);
+  calls.length = 0;
+  await fetchClinicListings({ area, rotation: 1, health, logger: quiet, sleepImpl: async () => {}, fetchImpl });
+  assert.deepEqual(calls, [good], 'next metro goes straight to the mirror that answers');
+  assert.equal(health.stats[good].ok, 5);
+  assert.ok(health.stats[bad1].failed >= 3 && health.stats[bad2].failed >= 3);
+  // All benched: everything comes back rather than giving up.
+  const all = createMirrorHealth();
+  for (const m of MIRRORS) for (let i = 0; i < 3; i += 1) all.record(m, false);
+  assert.equal(all.usable().length, MIRRORS.length);
 });
