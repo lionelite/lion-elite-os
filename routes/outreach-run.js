@@ -170,7 +170,7 @@ function createOutreachRunRouter({ runner, discoveryStore, env = process.env, da
   discoveryRoute('/run/clinic-discovery/known', body => getDiscovery().known({ domains: body.domains }));
   discoveryRoute('/run/clinic-discovery/store', body => getDiscovery().storeBatch({
     area: body.area, areaIndex: Number.isInteger(body.areaIndex) ? body.areaIndex : undefined,
-    candidates: body.candidates, noEmailDomains: body.noEmailDomains,
+    candidates: body.candidates, noEmailDomains: body.noEmailDomains, unreachableDomains: body.unreachableDomains,
   }));
   discoveryRoute('/run/clinic-discovery/log', (body, req) => getDiscovery().logRun({
     trigger: req.caller.kind === 'github-oidc' ? `github/${req.caller.workflow}/${req.caller.event}` : 'secret',
