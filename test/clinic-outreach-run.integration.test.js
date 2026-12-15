@@ -140,7 +140,10 @@ test('clinic outreach run end to end', { skip: !databaseConfigured, timeout: 60_
   assert.equal(ourSends.find(s => s.to === `info@${host('b')}`).key, stepKey(B.prospectId, 'med_spa_research_supply', 'followup1'));
   // First touches go before follow-ups; every gap is 30–90 s.
   const order = sent.map(s => s.version.startsWith('clinic-supply-followup') ? 'f' : '1').join('');
-  assert.match(order, /^1*f*$/);
+  // Follow-up share (owner, 2026-12-15): with nothing sent yet today, follow-ups are
+  // below their third, so the run takes a follow-up first and first touches fill
+  // the remaining slots. Before this change follow-ups always came last and starved.
+  assert.match(order, /^f1+$/);
   // One gap before every picked item after the first (stopped ones included): no bursts.
   assert.equal(gaps.length, summary.firstTouch.picked + summary.followUp.picked - 1);
   for (const g of gaps) assert.ok(g >= 30_000 && g <= 90_000);
