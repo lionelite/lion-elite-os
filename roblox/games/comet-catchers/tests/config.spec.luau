@@ -87,4 +87,13 @@ return function(t)
 		t.eq(next(StoreIds.passes), nil, "passes")
 		t.eq(next(StoreIds.products), nil, "products")
 	end)
+
+	t.test("the rewarded-ad reward follows Roblox's rules: a store product, not random, not a currency grant", function()
+		local reward = Config.PRODUCTS[Config.ADS.rewardedProduct]
+		t.ok(reward ~= nil, "reward product exists")
+		t.ok(reward.paidRandom ~= true, "not randomized")
+		t.ok(reward.kind ~= "stardustSeconds" and reward.kind ~= "capsule", "no currency or random item")
+		t.ok(reward.price >= 1, "sold in the store too")
+		t.ok(Config.ADS.cooldownSeconds >= 10 * 60, "a cooldown keeps it from replacing purchases")
+	end)
 end

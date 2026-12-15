@@ -3,6 +3,7 @@
 -- grants. The client only ever *asks*; every rule is checked here.
 
 local AnalyticsService = game:GetService("AnalyticsService")
+local AdService = game:GetService("AdService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -22,6 +23,7 @@ type Session = {
 	plot: WorldService.Plot?,
 	actionTimes: { number },
 	lastEquippedKey: string,
+	lastAdAt: number?,
 }
 
 local sessions: { [Player]: Session } = {}
@@ -293,8 +295,35 @@ function actions.getOdds(player, session, capsuleId)
 	return true, list
 end
 
-function actions.getCatalog(player)
-	return true, PurchaseService.catalog(player)
+function actions.getCatalog(player, session)
+	local catalog = PurchaseService.catalog(player)
+	local reward = Config.PRODUCTS[Config.ADS.rewardedProduct]
+	local remaining = if session.lastAdAt then math.max(0, Config.ADS.cooldownSeconds - (os.time() - session.lastAdAt)) else 0
+	catalog.ad = { live = reward ~= nil and reward.id ~= 0, cooldown = remaining, label = reward and reward.label or "" }
+	return true, catalog
+end
+
+-- Rewarded video: the reward is a developer product, so it arrives through
+-- ProcessReceipt and the same idempotent receipt path as a purchase.
+function actions.watchAd(player, session)
+	local reward = Config.PRODUCTS[Config.ADS.rewardedProduct]
+	if not reward or reward.id == 0 then
+		return false, "NOT_LIVE"
+	end
+	local now = os.time()
+	if session.lastAdAt and now - session.lastAdAt < Config.ADS.cooldownSeconds then
+		return false, "AD_COOLDOWN"
+	end
+	session.lastAdAt = now -- set before the ad yields, so a double tap cannot start two
+	local ok, result = pcall(function()
+		local adReward = AdService:CreateAdRewardFromDevProductId(reward.id)
+		return AdService:ShowRewardedVideoAdAsync(player, adReward)
+	end)
+	if not ok or result ~= Enum.ShowAdResult.ShowCompleted then
+		session.lastAdAt = nil -- not watched to the end: no reward, no cooldown
+		return false, "AD_NOT_SHOWN"
+	end
+	return true, nil
 end
 
 function actions.buyPass(player, _, passKey)

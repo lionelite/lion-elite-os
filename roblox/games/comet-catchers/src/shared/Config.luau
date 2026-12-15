@@ -143,6 +143,18 @@ Config.PRODUCTS = {
 		name = "Meteor Shower", description = "2x Stardust for everyone in the server for 10 minutes." },
 	skipShower = { id = 0, price = 99, kind = "shower", value = 10, label = "Instant 10-comet shower",
 		name = "Instant Comet Shower", description = "10 comets crash onto your island right now." },
+	-- Also the rewarded-video reward: Roblox requires that reward to be a
+	-- product sold in the store, not random, and not a currency grant.
+	adBoost = { id = 0, price = 39, kind = "doubleBoost", value = 5 * 60, label = "2x Stardust for 5 minutes",
+		name = "2x Stardust (5 min)", description = "Doubles your Stardust for 5 minutes." },
+}
+
+-- Rewarded video ads (Roblox AdService). Opt-in only: the player presses a
+-- button that says exactly what they get; never a progress gate. Serving is
+-- switched on in the Creator Hub and needs 2,000+ monthly visitors.
+Config.ADS = {
+	rewardedProduct = "adBoost",
+	cooldownSeconds = 15 * 60,
 }
 
 -- Stardust packs pay out a duration of the buyer's current income (with a

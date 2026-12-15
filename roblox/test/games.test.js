@@ -54,4 +54,16 @@ for (const game of games) {
     assert.match(src, /SessionLock\.claim/);
     assert.match(src, /SessionLock\.save/);
   });
+
+  test(`${game}: prices shown to players are read live, and ads are opt-in`, () => {
+    const client = fs.readFileSync(path.join(dir, 'src', 'client', 'init.client.luau'), 'utf8');
+    // Managed (regional) pricing and Roblox price tests only reach prices read through MarketplaceService.
+    assert.match(client, /GetProductInfo/);
+    assert.doesNotMatch(client, /"R\$" \.\. Config\.PRODUCTS\[[^\]]+\]\.price/, 'no hard-coded store price in the UI');
+    assert.match(client, /GetAdAvailabilityNowAsync/);
+    const server = fs.readFileSync(path.join(dir, 'src', 'server', 'GameService.luau'), 'utf8');
+    assert.match(server, /ShowRewardedVideoAdAsync/);
+    const purchase = fs.readFileSync(path.join(dir, 'src', 'server', 'PurchaseService.luau'), 'utf8');
+    assert.match(purchase, /if not profile then\s+-- Still loading[^\n]*\n\s+return Enum\.ProductPurchaseDecision\.NotProcessedYet/, 'a receipt for a loading player is retried, not crashed on');
+  });
 }

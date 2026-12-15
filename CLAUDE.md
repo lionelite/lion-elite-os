@@ -637,7 +637,7 @@ Standalone modules that share the repo but not the architecture above:
   **First game: `roblox/games/comet-catchers`** (2026-12-01), an original
   Simulation/Tycoon collector on the blueprint's structure, store priced from it
   (pinned by `tests/config.spec`). Rojo project; pure logic in `src/shared/`
-  (no Roblox APIs) so **Lune** runs the same files headlessly: 41 tests including
+  (no Roblox APIs) so **Lune** runs the same files headlessly: 42 tests including
   a greedy-player pacing simulation that pins first Supernova at 8–40 min. A
   25k/3x Supernova curve let the second arrive in minutes because Starlings
   survive rebirth; `tools/sweep.luau` chose 600k/20x. Server invariants are also
@@ -679,7 +679,7 @@ Standalone modules that share the repo but not the architecture above:
   through the same originality gate, compared against the **video's game** too
   (trending games may not be on the chart), plus a check for their names inside
   our copy. Requested as "reinvent the viral games": mechanics yes, their names,
-  characters, art and descriptions no. Not built: thumbnail/icon upload, game-analytics loop,
+  characters, art and descriptions no. **Money playbook** (2026-12-15): `roblox/PLAYBOOK.md` (cited research on DevEx, discovery signals, Creator Rewards, pricing, ads). Applied: UI prices read via `GetProductInfo` (hard-coded prices block Roblox price tests), opt-in rewarded video (`adBoost`), and a nil-profile receipt guard (`NotProcessedYet`). Not built: thumbnail/icon upload, game-analytics loop,
   sponsored ads (paid media, owner cap first).
 - **`social-listening/`** — Bluesky firehose (Jetstream) monitor. The
   *listening* half is read-only. A *reply* path does exist and this file

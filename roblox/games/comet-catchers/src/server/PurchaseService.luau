@@ -83,6 +83,7 @@ function PurchaseService.catalog(player: Player)
 		table.insert(passes, {
 			key = passKey,
 			name = pass.name,
+			id = pass.id,
 			price = pass.price,
 			perks = pass.perks,
 			owned = PurchaseService.owns(player, passKey),
@@ -93,6 +94,7 @@ function PurchaseService.catalog(player: Player)
 		local blocked = restrictedHere and (product.paidRandom or product.kind == "stardustSeconds")
 		table.insert(products, {
 			key = productKey,
+			id = product.id,
 			label = product.label,
 			price = product.price,
 			paidRandom = product.paidRandom == true,
@@ -165,6 +167,10 @@ local function processReceipt(receipt)
 	end
 	local product = Config.PRODUCTS[productKey]
 	local profile = DataService.get(player)
+	if not profile then
+		-- Still loading (a Join with Reward receipt arrives at join). Roblox retries.
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
 	local handler = grantHandlers[product.kind]
 	if not handler then
 		warn("[PurchaseService] no grant handler for " .. product.kind)

@@ -2,6 +2,8 @@
 -- Client UI, built in code (no uploaded images). The client renders state
 -- the server pushes and sends requests; it decides nothing.
 
+local AdService = game:GetService("AdService")
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -41,6 +43,8 @@ local ERRORS = {
 	NOT_LIVE = "This item isn't on sale yet.",
 	RESTRICTED_REGION = "This item isn't available in your region.",
 	COOLDOWN = "Your Comet Shower is recharging.",
+	AD_COOLDOWN = "Your next free boost is recharging.",
+	AD_NOT_SHOWN = "No ad right now. Try again later.",
 	SLOW_DOWN = "Slow down a little!",
 }
 
@@ -234,6 +238,36 @@ local storeBtn = button(bar, "Store", UDim2.fromOffset(90, 54), UDim2.new(), Col
 local novaBtn = button(bar, "Supernova", UDim2.fromOffset(130, 54), UDim2.new(), Color3.fromRGB(150, 80, 200))
 local dailyBtn = button(bar, "Daily", UDim2.fromOffset(90, 54), UDim2.new())
 
+-- Prices --------------------------------------------------------------------
+-- Robux prices are read live from Roblox, so regional (managed) pricing and
+-- Roblox price tests show the price this player will actually pay. The config
+-- price is only a fallback for items not live yet or a failed lookup.
+
+local priceCache: { [string]: number } = {}
+
+local function livePrice(id: number?, infoType: Enum.InfoType, fallback: number): number
+	if not id or id == 0 then
+		return fallback
+	end
+	local key = tostring(infoType) .. ":" .. id
+	if priceCache[key] then
+		return priceCache[key]
+	end
+	local ok, info = pcall(MarketplaceService.GetProductInfo, MarketplaceService, id, infoType)
+	if ok and type(info) == "table" and type(info.PriceInRobux) == "number" then
+		priceCache[key] = info.PriceInRobux
+		return info.PriceInRobux
+	end
+	return fallback
+end
+
+local function rewardedAdAvailable(): boolean
+	local ok, result = pcall(function()
+		return AdService:GetAdAvailabilityNowAsync(Enum.AdFormat.RewardedVideo)
+	end)
+	return ok and result ~= nil and result.AdAvailabilityResult == Enum.AdAvailabilityResult.IsAvailable
+end
+
 -- Capsules panel: odds are listed BEFORE the buy button for every capsule.
 local capsulePanel = panel("Star Capsules", UDim2.fromScale(0.6, 0.75))
 local capsuleList = list(capsulePanel)
@@ -242,6 +276,13 @@ local CAPSULE_ORDER = { "dusk", "twilight", "eclipse", "cometcore" }
 
 local function renderCapsules()
 	clear(capsuleList)
+	local productIds: { [string]: number } = {}
+	local okCatalog, catalog = request("getCatalog")
+	if okCatalog then
+		for _, product in catalog.products do
+			productIds[product.key] = product.id
+		end
+	end
 	for order, capsuleId in CAPSULE_ORDER do
 		local capsule = Config.CAPSULES[capsuleId]
 		local ok, odds = request("getOdds", capsuleId)
@@ -256,7 +297,7 @@ local function renderCapsules()
 		card.Parent = capsuleList
 		local price = if capsule.currency == "Stardust"
 			then Format.short(capsule.cost) .. " Stardust"
-			else "R$" .. Config.PRODUCTS[capsule.productKey].price
+			else "R$" .. livePrice(productIds[capsule.productKey], Enum.InfoType.Product, Config.PRODUCTS[capsule.productKey].price)
 		label(card, capsule.name .. "  —  " .. price, UDim2.new(1, -150, 0, 28), UDim2.fromOffset(10, 6))
 		label(card, "Odds:", UDim2.new(0.5, 0, 0, 18), UDim2.fromOffset(10, 36), { TextColor3 = THEME.muted })
 		for i, o in odds do
@@ -287,7 +328,7 @@ local function renderStore()
 	if catalog.paidRandomRestricted then
 		label(storeList, "Some items are unavailable in your region.", UDim2.new(1, 0, 0, 20), UDim2.new(), { TextColor3 = THEME.muted })
 	end
-	local function row(order: number, title: string, detail: string, price: number, enabled: boolean, onBuy: () -> ())
+	local function row(order: number, title: string, detail: string, buttonText: string, enabled: boolean, onBuy: () -> ())
 		local card = Instance.new("Frame")
 		card.LayoutOrder = order
 		card.Size = UDim2.new(1, 0, 0, 58)
@@ -296,7 +337,7 @@ local function renderStore()
 		card.Parent = storeList
 		label(card, title, UDim2.new(1, -140, 0, 26), UDim2.fromOffset(10, 4))
 		label(card, detail, UDim2.new(1, -140, 0, 20), UDim2.fromOffset(10, 32), { TextColor3 = THEME.muted })
-		local b = button(card, if enabled then "R$" .. price else "—", UDim2.fromOffset(110, 42), UDim2.new(1, -120, 0, 8), if enabled then THEME.good else THEME.panel)
+		local b = button(card, if enabled then buttonText else "—", UDim2.fromOffset(110, 42), UDim2.new(1, -120, 0, 8), if enabled then THEME.good else THEME.panel)
 		b.Active = enabled
 		b.Activated:Connect(function()
 			if enabled then
@@ -304,12 +345,27 @@ local function renderStore()
 			end
 		end)
 	end
+	-- Free boost for watching an ad: opt-in, and the button says exactly what it gives.
+	if catalog.ad and catalog.ad.live and catalog.ad.cooldown == 0 and rewardedAdAvailable() then
+		row(0, "Free: " .. catalog.ad.label, "Watch a short video ad to get it", "Watch ad", true, function()
+			if request("watchAd") then
+				toast("Boost incoming!")
+			end
+			renderStore()
+		end)
+	end
+	for _, pass in catalog.passes do
+		pass.price = livePrice(pass.id, Enum.InfoType.GamePass, pass.price)
+	end
+	for _, product in catalog.products do
+		product.price = livePrice(product.id, Enum.InfoType.Product, product.price)
+	end
 	table.sort(catalog.passes, function(a, b)
 		return a.price < b.price
 	end)
 	for i, pass in catalog.passes do
 		local detail = if pass.owned then "Owned" else table.concat(pass.perks or {}, " · ")
-		row(i, pass.name, detail, pass.price, pass.live and not pass.owned, function()
+		row(i, pass.name, detail, "R$" .. pass.price, pass.live and not pass.owned, function()
 			request("buyPass", pass.key)
 		end)
 	end
@@ -317,7 +373,7 @@ local function renderStore()
 		return a.price < b.price
 	end)
 	for i, product in catalog.products do
-		row(100 + i, product.label, if product.paidRandom then "Random reward — see odds in Capsules" else "", product.price, product.live and product.available, function()
+		row(100 + i, product.label, if product.paidRandom then "Random reward — see odds in Capsules" else "", "R$" .. product.price, product.live and product.available, function()
 			request("buyProduct", product.key)
 		end)
 	end
