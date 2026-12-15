@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "gameName": "Example Brainrot Pet Tycoon",
+    "videoUrl": null,
+    "observedAt": "2026-12-15"
+  },
+  "teardown": {
+    "genre": "Simulation",
+    "coreLoop": [
+      { "step": "Buy a creature from a conveyor belt", "secondsPerCycle": 8, "timestamp": "00:12" },
+      { "step": "Place it on your base, where it earns cash per second", "secondsPerCycle": null, "timestamp": "00:20" },
+      { "step": "Spend cash on rarer creatures", "secondsPerCycle": null, "timestamp": "01:05" }
+    ],
+    "firstMinute": [{ "event": "Free starter creature on spawn", "timestamp": "00:04" }],
+    "progression": [{ "system": "Rebirth resets cash for a permanent multiplier", "timestamp": "03:40" }],
+    "retentionHooks": [{ "hook": "Offline earnings shown on rejoin", "timestamp": "05:10" }],
+    "monetization": [
+      { "item": "VIP", "priceRobux": 299, "kind": "vip", "timestamp": "02:15" },
+      { "item": "Skibidi Crate", "priceRobux": 149, "kind": "random item", "timestamp": "02:30" }
+    ],
+    "socialFeatures": [{ "feature": "Other players can steal from an unlocked base", "timestamp": "04:02" }],
+    "viralMoments": [{ "moment": "A rare creature stolen at the last second", "whyShareable": "Shock and rivalry", "timestamp": "04:20" }],
+    "namedContent": ["Skibidi Lord", "Tung Tung Champ", "Bombardilo Base"],
+    "uncertain": ["Rarity odds were not shown in the video"]
+  },
+  "concept": {
+    "identity": {
+      "name": "Moonmoth Hollow",
+      "theme": "A glowing night forest where you raise moths that spin silk",
+      "description": "Raise moonmoths, collect their silk, and grow the brightest hollow in the forest. Lock your lanterns before the night thieves come."
+    },
+    "twist": "Moths you raise together with a friend gain a shared bond bonus, so stealing a friend's moth breaks it",
+    "mechanicsKept": [
+      { "mechanic": "Buy creatures from a moving belt", "fromTimestamp": "00:12", "howOursDiffers": "A drifting river of cocoons instead of a conveyor" },
+      { "mechanic": "Rebirth for a permanent multiplier", "fromTimestamp": "03:40", "howOursDiffers": "Called a Molt; keeps your rarest moth" }
+    ],
+    "coreLoop": ["Catch a cocoon from the river", "Hatch it in your hollow, where it spins silk per second", "Trade silk for rarer cocoons"],
+    "firstSession": ["A free Ember Moth hatches within 10 seconds", "The first silk sale unlocks a second lantern"],
+    "namedContent": [
+      { "name": "Ember Moth", "kind": "pet" },
+      { "name": "Gloamwing", "kind": "pet" },
+      { "name": "Silk", "kind": "currency" }
+    ],
+    "store": [
+      { "name": "Lantern Keeper", "type": "pass", "kind": "vip", "priceRobux": 299, "description": "+25% silk and a lantern that never goes out." },
+      { "name": "Starlit Cocoon", "type": "product", "kind": "random item", "priceRobux": 149, "description": "One random moth. The odds of every moth are shown before you buy." }
+    ],
+    "liveOps": ["Weekly: one new moth", "Monthly: a new forest zone"],
+    "assets": [{ "name": "All models and UI", "source": "original" }],
+    "risks": ["Stealing can drive new players away if bases unlock too early"]
+  }
+}

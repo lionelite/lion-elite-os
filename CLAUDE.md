@@ -671,7 +671,15 @@ Standalone modules that share the repo but not the architecture above:
   publish) in the `roblox-publish` environment, and smoke-tests the saved version
   before publishing it. **Never run against Roblox yet:** it needs the owner's
   user-owned API key (group keys cannot publish), universe and place ids; tests
-  use a fake Roblox. Not built: thumbnail/icon upload, game-analytics loop,
+  use a fake Roblox. **Video teardowns** (2026-12-15): `roblox/video-teardown/PROMPT.md`
+  is a prompt the owner pastes into ChatGPT with a gameplay video; it returns a
+  timestamped teardown plus an original concept as JSON, and
+  `npm run roblox:video -- reply.json` (`roblox/src/video-teardown.js`) checks it.
+  There is no live ChatGPT link: the JSON file is the hand-off. The concept goes
+  through the same originality gate, compared against the **video's game** too
+  (trending games may not be on the chart), plus a check for their names inside
+  our copy. Requested as "reinvent the viral games": mechanics yes, their names,
+  characters, art and descriptions no. Not built: thumbnail/icon upload, game-analytics loop,
   sponsored ads (paid media, owner cap first).
 - **`social-listening/`** — Bluesky firehose (Jetstream) monitor. The
   *listening* half is read-only. A *reply* path does exist and this file

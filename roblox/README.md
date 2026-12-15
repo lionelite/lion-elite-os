@@ -72,6 +72,26 @@ blocks it until all of the following hold:
 A name sharing a distinctive (non-genre) word with a top game is a warning
 for a human to judge, not a block.
 
+## Video teardowns (ChatGPT or any video-capable model)
+
+Charts show what earns; a gameplay video shows *how*. `video-teardown/PROMPT.md`
+is a prompt to paste into ChatGPT with a video of a trending game. It asks for
+a timestamped teardown (core loop, first minute, progression, store, viral
+moments, the game's own names) and an **original** concept on the same
+mechanics, as one JSON block. Then:
+
+```bash
+npm run roblox:video -- reply.json     # PASS / BLOCKED, with reasons
+```
+
+It refuses a teardown whose observations lack timestamps, and blocks a concept
+that reuses the video's names (in item names *or* anywhere in our copy), reads
+like the source or a top earner, has no twist, sells a random item without odds
+disclosure, or has undeclared assets. The video's game is compared directly, so
+a game too new for the Top Earning chart is still covered. A passing concept is
+saved to `roblox/output/video-concepts/`. `video-teardown/example-reply.json`
+shows the format.
+
 ## Limits worth knowing
 
 - Store patterns come from keyword matching. About 70% of passes and 75% of
