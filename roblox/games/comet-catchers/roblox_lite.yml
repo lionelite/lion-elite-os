@@ -21,6 +21,7 @@ globals:
   TweenInfo: { any: true }
   Random: { any: true }
   NumberSequence: { any: true }
+  NumberSequenceKeypoint: { any: true }
   ColorSequence: { any: true }
   NumberRange: { any: true }
   Ray: { any: true }

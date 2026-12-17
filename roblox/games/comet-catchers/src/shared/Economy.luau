@@ -204,8 +204,18 @@ function Economy.offlineEarnings(config: any, profile: Profile, perks: Perks, no
 	return math.floor(away * income * rate)
 end
 
-function Economy.cometReward(config: any, incomePerSecond: number): number
-	return math.max(config.COMET.minReward, math.floor(incomePerSecond * config.COMET.incomeSeconds))
+-- Combo multiplier after `combo` consecutive catches (1 = no bonus).
+function Economy.comboMult(config: any, combo: number): number
+	local c = config.COMET.combo
+	return 1 + math.min(math.max(combo - 1, 0) * c.step, c.maxBonus)
+end
+
+function Economy.cometReward(config: any, incomePerSecond: number, golden: boolean?, combo: number?): number
+	local base = math.max(config.COMET.minReward, incomePerSecond * config.COMET.incomeSeconds)
+	if golden then
+		base *= config.COMET.golden.multiplier
+	end
+	return math.floor(base * Economy.comboMult(config, combo or 1))
 end
 
 function Economy.stardustPack(config: any, incomePerSecond: number, seconds: number): number

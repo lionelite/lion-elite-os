@@ -14,21 +14,27 @@ build next and describe it precisely enough to implement without guessing.
 ## Where the game is today (updated 2026-12-17)
 
 - Roblox experience: universe 10789200285, start place 92022060609795, owner
-  skyloomgames. Version 7 is published but **private**: only the owner can play.
+  skyloomgames. Version 8 is published but **private**: only the owner can play.
 - Code: Luau, built with Rojo from a Git repo. Saves use session locking;
   purchases are processed idempotently. Prices are read live from Roblox.
-- **Honest state:** the systems work, but the world is a plain generated map
-  of basic parts with no art, sound, effects or onboarding. It does not feel
-  like a game yet. That is the problem to solve.
+- **Honest state:** version 8 added a first game-feel pass: walk speed 24,
+  double jump, launch pads between hub and islands, a Home button, comets every
+  4 s with landing markers, golden comets (5x) and catch combos (up to +100%),
+  catch bursts/sounds/floating numbers/camera punch, a hatch reveal with
+  build-up, rays and flash, a Supernova celebration, a night sky with stars,
+  bloom and glowing islands, a beam to the nearest comet, and a goal tracker
+  for the first session. Still missing: real art (all parts are basic shapes),
+  music, and any playtest by a real player.
 
 ### Core loop (built)
-1. Comets fall onto the player's plot. Walk into one to catch it.
+1. Comets fall onto the player's plot every 4 s. Run into one to catch it;
+   catches in a row build a combo, and golden comets pay 5x.
 2. Comets give **Stardust** (the currency).
 3. Spend Stardust on **capsules**, which hatch **Starlings** (pets) by odds:
    Dusk, Twilight and Eclipse Capsules (Stardust), Comet Core Capsule (Robux).
 4. Starlings sit on **pedestals** and earn Stardust every second, offline too.
 5. **Supernova** (rebirth): reset Stardust for a permanent multiplier and +1
-   pedestal (up to +3). First Supernova lands at about 8 to 40 minutes.
+   pedestal (up to +3). First Supernova lands at about 11 minutes in the balance sim (target 8 to 40).
 
 Starlings, by rarity: Glimmer (Common), Driftwing (Uncommon), Nebulynx (Rare),
 Auroraptor (Epic), Quasarkoi (Legendary), Celestoad (Mythic).

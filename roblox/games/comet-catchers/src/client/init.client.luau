@@ -6,7 +6,10 @@ local AdService = game:GetService("AdService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
@@ -18,6 +21,7 @@ local StateEvent = remotes:WaitForChild("State") :: RemoteEvent
 local ToastEvent = remotes:WaitForChild("Toast") :: RemoteEvent
 local RevealEvent = remotes:WaitForChild("Reveal") :: RemoteEvent
 local PopEvent = remotes:WaitForChild("Pop") :: RemoteEvent
+local CelebrateEvent = remotes:WaitForChild("Celebrate") :: RemoteEvent
 
 local player = Players.LocalPlayer
 local gui = Instance.new("ScreenGui")
@@ -47,6 +51,102 @@ local ERRORS = {
 	AD_NOT_SHOWN = "No ad right now. Try again later.",
 	SLOW_DOWN = "Slow down a little!",
 }
+
+-- Sound -----------------------------------------------------------------------
+-- Built-in engine sounds only (rbxasset://), so nothing is uploaded and every
+-- asset stays ours. Pitch is varied so repeated catches don't grate.
+
+local SOUNDS = {
+	catch = "rbxasset://sounds/electronicpingshort.wav",
+	click = "rbxasset://sounds/clickfast.wav",
+	jump = "rbxasset://sounds/action_jump.mp3",
+	land = "rbxasset://sounds/action_jump_land.mp3",
+}
+
+local function play(name: string, pitch: number?, volume: number?)
+	local sound = Instance.new("Sound")
+	sound.SoundId = SOUNDS[name]
+	sound.Volume = volume or 0.5
+	sound.PlaybackSpeed = pitch or 1
+	sound.Parent = SoundService
+	sound:Play()
+	sound.Ended:Once(function()
+		sound:Destroy()
+	end)
+	task.delay(4, function()
+		if sound.Parent then
+			sound:Destroy()
+		end
+	end)
+end
+
+-- A rising arpeggio for big moments, built from the same ping.
+local function fanfare(steps: number, base: number)
+	task.spawn(function()
+		for i = 0, steps - 1 do
+			play("catch", base * (1 + i * 0.19), 0.6)
+			task.wait(0.07)
+		end
+	end)
+end
+
+-- Camera juice: a short shake and an FOV punch. Small by default.
+local camera = workspace.CurrentCamera
+local shakeUntil, shakeStrength = 0, 0
+local function shake(strength: number, seconds: number)
+	shakeStrength = math.max(shakeStrength, strength)
+	shakeUntil = math.max(shakeUntil, os.clock() + seconds)
+end
+local baseFov = 70
+local function fovPunch(amount: number)
+	if not camera then
+		return
+	end
+	camera.FieldOfView = baseFov + amount
+	TweenService:Create(camera, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { FieldOfView = baseFov }):Play()
+end
+RunService:BindToRenderStep("CometShake", Enum.RenderPriority.Camera.Value + 1, function()
+	if os.clock() < shakeUntil and camera then
+		local s = shakeStrength
+		camera.CFrame *= CFrame.Angles(math.rad((math.random() - 0.5) * s), math.rad((math.random() - 0.5) * s), 0)
+	else
+		shakeStrength = 0
+	end
+end)
+
+-- Particle burst at a world position (client-only, default particle texture).
+local function burst(position: Vector3, color: Color3, count: number, speed: number)
+	local anchor = Instance.new("Part")
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+	anchor.Position = position
+	anchor.Parent = workspace
+	local e = Instance.new("ParticleEmitter")
+	e.Color = ColorSequence.new(color, Color3.new(1, 1, 1))
+	e.LightEmission = 1
+	e.Rate = 0
+	e.Lifetime = NumberRange.new(0.5, 1.1)
+	e.Speed = NumberRange.new(speed * 0.5, speed)
+	e.SpreadAngle = Vector2.new(180, 180)
+	e.Acceleration = Vector3.new(0, -20, 0)
+	e.Drag = 2
+	e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(1, 0) })
+	e.Transparency = NumberSequence.new(0, 1)
+	e.Parent = anchor
+	e:Emit(count)
+	task.delay(1.5, function()
+		anchor:Destroy()
+	end)
+end
+
+local function characterRoot(): BasePart?
+	local character = player.Character
+	return character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+end
 
 -- Small UI helpers ----------------------------------------------------------
 
@@ -90,8 +190,24 @@ local function button(parent: Instance, text: string, size: UDim2, pos: UDim2, c
 	pad.PaddingTop = UDim.new(0, 4)
 	pad.PaddingBottom = UDim.new(0, 4)
 	pad.Parent = b
+	-- Every press answers: a click and a quick squash.
+	local scale = Instance.new("UIScale")
+	scale.Parent = b
+	b.Activated:Connect(function()
+		play("click", 1 + math.random() * 0.1, 0.35)
+		scale.Scale = 0.88
+		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	end)
 	b.Parent = parent
 	return b
+end
+
+-- Pop a GUI object (counter bounce, combo text).
+local function bounce(obj: GuiObject, amount: number)
+	local scale = obj:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
+	scale.Parent = obj
+	scale.Scale = 1 + amount
+	TweenService:Create(scale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 end
 
 local function panel(name: string, size: UDim2): Frame
@@ -405,10 +521,128 @@ dailyBtn.Activated:Connect(function()
 	request("claimDaily")
 end)
 
+-- Home button and combo meter -------------------------------------------------
+
+local homeBtn = button(gui, "Home", UDim2.fromOffset(110, 40), UDim2.fromOffset(12, 148), Color3.fromRGB(70, 110, 200))
+homeBtn.Activated:Connect(function()
+	if request("goHome") then
+		play("jump", 1.3, 0.5)
+		fovPunch(12)
+	end
+end)
+
+local comboLabel = label(gui, "", UDim2.fromOffset(260, 60), UDim2.new(1, -280, 0.42, 0), {
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = THEME.accent,
+	TextStrokeTransparency = 0.2,
+	Font = Enum.Font.FredokaOne,
+	Visible = false,
+})
+local comboHideAt = 0
+local function showCombo(combo: number)
+	if combo < 2 then
+		comboLabel.Visible = false
+		return
+	end
+	comboLabel.Visible = true
+	comboLabel.Text = ("COMBO x%d  +%d%%"):format(combo, math.floor(math.min((combo - 1) * Config.COMET.combo.step, Config.COMET.combo.maxBonus) * 100 + 0.5))
+	comboLabel.TextColor3 = Color3.fromHSV((0.13 - math.min(combo, 11) * 0.012) % 1, 0.8, 1)
+	comboLabel.Rotation = math.random(-6, 6)
+	bounce(comboLabel, 0.35)
+	comboHideAt = os.clock() + Config.COMET.combo.windowSeconds
+end
+task.spawn(function()
+	while true do
+		task.wait(0.25)
+		if comboLabel.Visible and os.clock() > comboHideAt then
+			comboLabel.Visible = false
+		end
+	end
+end)
+
+-- Goals: a short guided chain for the first session, then the Supernova
+-- target. Steps already done (from saved progress) are skipped.
+
+local goalFrame = Instance.new("Frame")
+goalFrame.AnchorPoint = Vector2.new(1, 0)
+goalFrame.Position = UDim2.new(1, -12, 0, 64)
+goalFrame.Size = UDim2.fromOffset(250, 62)
+goalFrame.BackgroundColor3 = THEME.panel
+goalFrame.BackgroundTransparency = 0.1
+corner(goalFrame, 12)
+local goalStroke = Instance.new("UIStroke")
+goalStroke.Color = THEME.accent
+goalStroke.Thickness = 2
+goalStroke.Parent = goalFrame
+goalFrame.Parent = gui
+label(goalFrame, "GOAL", UDim2.new(1, -20, 0, 18), UDim2.fromOffset(10, 4), { TextColor3 = THEME.accent })
+local goalText = label(goalFrame, "", UDim2.new(1, -20, 0, 34), UDim2.fromOffset(10, 24))
+
+type Goal = { text: (any) -> string, done: (any) -> boolean }
+local caught, bestCombo, opened = 0, 0, 0
+local lastState: any = nil
+local GOALS: { Goal } = {
+	{ text = function()
+		return ("Catch 5 comets  (%d/5)"):format(math.min(caught, 5))
+	end, done = function()
+		return caught >= 5
+	end },
+	{ text = function()
+		return "Open a Dusk Capsule (Capsules)"
+	end, done = function(st)
+		return opened > 0 or (st and st.inventory > 2)
+	end },
+	{ text = function()
+		return "Upgrade your Observatory"
+	end, done = function(st)
+		return st and st.observatory > 0
+	end },
+	{ text = function()
+		return ("Hit a 5x combo  (best %d)"):format(bestCombo)
+	end, done = function()
+		return bestCombo >= 5
+	end },
+}
+local goalIndex = 1
+
+local function celebrateGoal()
+	fanfare(4, 1.2)
+	toast("Goal complete!")
+	goalStroke.Color = THEME.good
+	bounce(goalFrame, 0.2)
+	task.delay(1.2, function()
+		goalStroke.Color = THEME.accent
+	end)
+end
+
+-- `silent` on the first state: goals already done from earlier sessions are
+-- skipped without a celebration.
+local function refreshGoals(silent: boolean?)
+	while goalIndex <= #GOALS and GOALS[goalIndex].done(lastState) do
+		goalIndex += 1
+		if not silent then
+			celebrateGoal()
+		end
+	end
+	if goalIndex <= #GOALS then
+		goalText.Text = GOALS[goalIndex].text(lastState)
+	elseif lastState then
+		goalText.Text = if lastState.stardust >= lastState.supernovaCost then "Press SUPERNOVA!" else "Reach Supernova for a permanent boost"
+	end
+end
+
 -- State --------------------------------------------------------------------
 
+local shownStardust, targetStardust = 0, 0
+local novaPulse: Tween? = nil
+
 StateEvent.OnClientEvent:Connect(function(state)
-	stardustLabel.Text = Format.short(state.stardust) .. " Stardust"
+	local first = lastState == nil
+	lastState = state
+	targetStardust = state.stardust
+	if first then
+		shownStardust = state.stardust
+	end
 	incomeLabel.Text = ("+%s/s   ·   %d/%d pedestals"):format(Format.short(state.income), #state.equipped, state.slots)
 	local boosts = {}
 	if state.doubleLeft > 0 then
@@ -433,54 +667,151 @@ StateEvent.OnClientEvent:Connect(function(state)
 	upgradeBtn.Text = if state.upgradeCost then ("Upgrade Lv%d\n%s"):format(state.observatory + 1, Format.short(state.upgradeCost)) else "Max level"
 	upgradeBtn.BackgroundColor3 = if state.upgradeCost and state.stardust >= state.upgradeCost then THEME.good else THEME.panel2
 	novaBtn.Text = ("Supernova x%.1f\n%s"):format(state.rebirthMult, Format.short(state.supernovaCost))
-	novaBtn.BackgroundColor3 = if state.stardust >= state.supernovaCost then Color3.fromRGB(200, 100, 255) else Color3.fromRGB(90, 60, 120)
+	local ready = state.stardust >= state.supernovaCost
+	novaBtn.BackgroundColor3 = if ready then Color3.fromRGB(200, 100, 255) else Color3.fromRGB(90, 60, 120)
+	-- A ready Supernova pulses until pressed.
+	if ready and not novaPulse then
+		local scale = novaBtn:FindFirstChildOfClass("UIScale") :: UIScale
+		novaPulse = TweenService:Create(scale, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1.1 })
+		novaPulse:Play()
+	elseif not ready and novaPulse then
+		novaPulse:Cancel()
+		novaPulse = nil
+		(novaBtn:FindFirstChildOfClass("UIScale") :: UIScale).Scale = 1
+	end
 	dailyBtn.Text = if state.dailyReady then "Daily!" else ("Streak %d"):format(state.dailyStreak)
 	dailyBtn.BackgroundColor3 = if state.dailyReady then THEME.accent else THEME.panel2
+	refreshGoals(first)
+end)
+
+-- Counter rolls up instead of jumping, so income feels like it is flowing.
+RunService.RenderStepped:Connect(function(dt)
+	if shownStardust ~= targetStardust then
+		local step = (targetStardust - shownStardust) * math.min(1, dt * 8)
+		shownStardust = if math.abs(targetStardust - shownStardust) < 1 then targetStardust else shownStardust + step
+		stardustLabel.Text = Format.short(math.floor(shownStardust)) .. " Stardust"
+	end
 end)
 
 -- Starling reveal: the game's main "something happened" moment. Rarer
--- Starlings get a bigger card and a longer hold.
+-- Starlings get a bigger card, spinning rays, a flash, more sound and a
+-- longer hold.
 local RARITY_TIER = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6 }
 local revealQueue = {}
 local revealing = false
 
+local function flash(color: Color3, alpha: number, seconds: number)
+	local f = Instance.new("Frame")
+	f.Size = UDim2.fromScale(1, 1)
+	f.BackgroundColor3 = color
+	f.BackgroundTransparency = 1 - alpha
+	f.BorderSizePixel = 0
+	f.ZIndex = 20
+	f.Parent = gui
+	TweenService:Create(f, TweenInfo.new(seconds), { BackgroundTransparency = 1 }):Play()
+	task.delay(seconds + 0.05, function()
+		f:Destroy()
+	end)
+end
+
 local function showReveal(info)
 	local tier = RARITY_TIER[info.rarity] or 1
 	local color = Color3.fromRGB(info.color[1], info.color[2], info.color[3])
+
+	-- Build-up: the orb shakes before it opens (longer for rarer).
 	local card = Instance.new("Frame")
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.42)
 	card.Size = UDim2.fromOffset(0, 0)
 	card.BackgroundColor3 = THEME.panel
+	card.ZIndex = 10
 	corner(card, 18)
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = color
 	stroke.Thickness = 2 + tier
 	stroke.Parent = card
+
+	-- Rotating light rays behind the card for Rare and up.
+	local rays = Instance.new("Frame")
+	rays.AnchorPoint = Vector2.new(0.5, 0.5)
+	rays.Position = UDim2.fromScale(0.5, 0.42)
+	rays.Size = UDim2.fromOffset(520, 520)
+	rays.BackgroundTransparency = 1
+	rays.ZIndex = 9
+	rays.Visible = tier >= 3
+	rays.Parent = gui
+	for i = 1, 8 do
+		local ray = Instance.new("Frame")
+		ray.AnchorPoint = Vector2.new(0.5, 0.5)
+		ray.Position = UDim2.fromScale(0.5, 0.5)
+		ray.Size = UDim2.new(0, 26, 1, 0)
+		ray.Rotation = i * 22.5
+		ray.BackgroundColor3 = color
+		ray.BackgroundTransparency = 0.65
+		ray.BorderSizePixel = 0
+		ray.ZIndex = 9
+		ray.Parent = rays
+	end
 	card.Parent = gui
+
 	local orb = Instance.new("Frame")
 	orb.AnchorPoint = Vector2.new(0.5, 0.5)
 	orb.Position = UDim2.fromScale(0.5, 0.36)
 	orb.Size = UDim2.fromScale(0.34, 0.42)
 	orb.BackgroundColor3 = color
+	orb.ZIndex = 11
 	corner(orb, 999)
 	local ratio = Instance.new("UIAspectRatioConstraint")
 	ratio.Parent = orb
 	orb.Parent = card
-	label(card, info.rarity:upper(), UDim2.new(1, -20, 0.12, 0), UDim2.fromScale(0.03, 0.62), { TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = color })
-	label(card, info.name, UDim2.new(1, -20, 0.14, 0), UDim2.fromScale(0.03, 0.73), { TextXAlignment = Enum.TextXAlignment.Center })
-	label(card, ("+%s Stardust/s  ·  from %s"):format(Format.short(info.income), info.source), UDim2.new(1, -20, 0.08, 0), UDim2.fromScale(0.03, 0.88), { TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = THEME.muted })
+	local props = { TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 11 }
+	local rarityText = label(card, info.rarity:upper(), UDim2.new(1, -20, 0.12, 0), UDim2.fromScale(0.03, 0.62), props)
+	rarityText.TextColor3 = color
+	local nameText = label(card, info.name, UDim2.new(1, -20, 0.14, 0), UDim2.fromScale(0.03, 0.73), props)
+	local detail = label(card, ("+%s Stardust/s  ·  from %s"):format(Format.short(info.income), info.source), UDim2.new(1, -20, 0.08, 0), UDim2.fromScale(0.03, 0.88), props)
+	detail.TextColor3 = THEME.muted
+	rarityText.TextTransparency, nameText.TextTransparency, detail.TextTransparency = 1, 1, 1
 
 	local size = UDim2.fromOffset(240 + tier * 20, 260 + tier * 20)
 	TweenService:Create(card, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = size }):Play()
+	local wobbleUntil = os.clock() + 0.4 + tier * 0.15
+	while os.clock() < wobbleUntil do
+		orb.Rotation = math.random(-12, 12)
+		play("click", 1.4 + math.random() * 0.3, 0.2)
+		task.wait(0.08)
+	end
+	orb.Rotation = 0
+
+	-- The pop.
+	flash(color, 0.25 + tier * 0.08, 0.4 + tier * 0.1)
+	fanfare(2 + tier, 0.9)
+	if tier >= 4 then
+		shake(1.2 + (tier - 4), 0.6)
+		local root = characterRoot()
+		if root then
+			burst(root.Position + Vector3.new(0, 3, 0), color, 40 * (tier - 2), 30)
+		end
+	end
+	for _, t in { rarityText, nameText, detail } do
+		TweenService:Create(t, TweenInfo.new(0.25), { TextTransparency = 0 }):Play()
+	end
+	bounce(card, 0.15)
 	TweenService:Create(orb, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Size = UDim2.fromScale(0.4, 0.48) }):Play()
-	task.wait(1.4 + tier * 0.35)
+	local spin = RunService.RenderStepped:Connect(function(dt)
+		rays.Rotation += dt * 40
+	end)
+	task.wait(1.2 + tier * 0.35)
+	spin:Disconnect()
+	rays:Destroy()
 	TweenService:Create(card, TweenInfo.new(0.2), { Size = UDim2.fromOffset(0, 0) }):Play()
 	task.wait(0.22)
 	card:Destroy()
 end
 
 RevealEvent.OnClientEvent:Connect(function(info)
+	if type(info.source) == "string" and string.find(info.source, "Capsule") then
+		opened += 1
+	end
 	table.insert(revealQueue, info)
 	if revealing then
 		return
@@ -492,37 +823,225 @@ RevealEvent.OnClientEvent:Connect(function(info)
 	revealing = false
 end)
 
--- Floating "+N" at the spot the comet was caught, rising and fading in ~1 s.
+-- Comet catch: burst, ping (higher with combo), floating number sized by
+-- value, FOV punch; golden comets get all of it bigger.
 PopEvent.OnClientEvent:Connect(function(info)
+	caught += 1
+	bestCombo = math.max(bestCombo, info.combo or 1)
+	local golden = info.golden == true
+	local color = if golden then Color3.fromRGB(255, 200, 40) else THEME.accent
+	burst(info.position, color, if golden then 60 else 18, if golden then 40 else 22)
+	play("catch", (if golden then 0.8 else 1) + math.min((info.combo or 1) - 1, 12) * 0.06 + math.random() * 0.05, if golden then 0.8 else 0.5)
+	fovPunch(if golden then 8 else 3)
+	if golden then
+		shake(1.5, 0.35)
+		fanfare(4, 1)
+	end
+	showCombo(info.combo or 1)
+	bounce(stardustLabel, if golden then 0.3 else 0.12)
+
 	local anchor = Instance.new("Part")
 	anchor.Anchored = true
 	anchor.CanCollide = false
 	anchor.CanQuery = false
+	anchor.CanTouch = false
 	anchor.Transparency = 1
 	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
 	anchor.Position = info.position
 	anchor.Parent = workspace
+	local big = if golden then 1.8 else 1 + math.min((info.combo or 1) - 1, 10) * 0.05
 	local board = Instance.new("BillboardGui")
-	board.Size = UDim2.fromOffset(160, 44)
+	board.Size = UDim2.fromOffset(160 * big, 44 * big)
 	board.AlwaysOnTop = true
 	board.StudsOffset = Vector3.new(0, 2, 0)
 	board.Parent = anchor
-	local text = label(board, "+" .. Format.short(info.amount), UDim2.fromScale(1, 1), UDim2.new(), {
+	local text = label(board, (if golden then "GOLDEN +" else "+") .. Format.short(info.amount), UDim2.fromScale(1, 1), UDim2.new(), {
 		TextXAlignment = Enum.TextXAlignment.Center,
-		TextColor3 = THEME.accent,
+		TextColor3 = color,
 		TextStrokeTransparency = 0.3,
+		Font = Enum.Font.FredokaOne,
 	})
-	TweenService:Create(board, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { StudsOffset = Vector3.new(0, 6, 0) }):Play()
+	bounce(text, 0.5)
+	TweenService:Create(board, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { StudsOffset = Vector3.new(0, 7, 0) }):Play()
 	TweenService:Create(text, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
 	task.delay(1.05, function()
 		anchor:Destroy()
 	end)
+	refreshGoals()
+end)
+
+-- Supernova and upgrades.
+CelebrateEvent.OnClientEvent:Connect(function(info)
+	local root = characterRoot()
+	if info.kind == "supernova" then
+		flash(Color3.new(1, 1, 1), 0.95, 1.4)
+		shake(3, 1.2)
+		fovPunch(25)
+		fanfare(8, 0.7)
+		if root then
+			burst(root.Position, Color3.fromRGB(200, 120, 255), 200, 60)
+			burst(root.Position + Vector3.new(0, 6, 0), Color3.fromRGB(255, 220, 120), 120, 45)
+		end
+		local big = label(gui, ("SUPERNOVA!\nPermanent x%.1f Stardust"):format(info.mult), UDim2.fromScale(0.8, 0.25), UDim2.fromScale(0.1, 0.3), {
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextColor3 = Color3.fromRGB(255, 230, 255),
+			TextStrokeColor3 = Color3.fromRGB(120, 40, 200),
+			TextStrokeTransparency = 0,
+			Font = Enum.Font.FredokaOne,
+			ZIndex = 30,
+		})
+		bounce(big, 0.8)
+		task.delay(2.5, function()
+			TweenService:Create(big, TweenInfo.new(0.5), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			task.wait(0.55)
+			big:Destroy()
+		end)
+	elseif info.kind == "upgrade" then
+		fanfare(3, 1.1)
+		fovPunch(5)
+		if root then
+			burst(root.Position + Vector3.new(0, 2, 0), THEME.good, 30, 25)
+		end
+		toast(("Observatory Lv %d: +%d%% Stardust"):format(info.level, math.floor(Config.OBSERVATORY.multPerLevel * 100 + 0.5)))
+	end
+end)
+
+-- Movement ------------------------------------------------------------------
+-- Double jump and launch pads. Purely movement feel: the client owns its
+-- character's physics, and none of this grants anything.
+
+local function setupCharacter(character: Model)
+	local humanoid = character:WaitForChild("Humanoid") :: Humanoid
+	local root = character:WaitForChild("HumanoidRootPart") :: BasePart
+	local jumpsLeft = 1
+	humanoid.StateChanged:Connect(function(_, new)
+		if new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running then
+			jumpsLeft = 1
+		end
+	end)
+	local jumpConn = UserInputService.JumpRequest:Connect(function()
+		local state = humanoid:GetState()
+		if jumpsLeft > 0 and (state == Enum.HumanoidStateType.Freefall or state == Enum.HumanoidStateType.Jumping) and root.AssemblyLinearVelocity.Y < 30 then
+			jumpsLeft -= 1
+			local v = root.AssemblyLinearVelocity
+			root.AssemblyLinearVelocity = Vector3.new(v.X, Config.MOVEMENT.doubleJumpPower, v.Z)
+			burst(root.Position - Vector3.new(0, 2.5, 0), Color3.fromRGB(180, 220, 255), 14, 14)
+			play("jump", 1.25, 0.5)
+		end
+	end)
+	humanoid.Died:Once(function()
+		jumpConn:Disconnect()
+	end)
+
+	local launchedAt = 0
+	humanoid.Touched:Connect(function(hit)
+		local target = hit.Name == "LaunchPad" and hit:GetAttribute("LaunchTarget")
+		if typeof(target) ~= "Vector3" or os.clock() - launchedAt < 1.5 then
+			return
+		end
+		launchedAt = os.clock()
+		-- Ballistic arc that lands on the target in launchSeconds.
+		local t = Config.MOVEMENT.launchSeconds
+		local from = root.Position
+		local delta = target - from
+		local g = workspace.Gravity
+		root.AssemblyLinearVelocity = Vector3.new(delta.X / t, (delta.Y + 0.5 * g * t * t) / t, delta.Z / t)
+		humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+		jumpsLeft = 0
+		play("jump", 0.8, 0.8)
+		fovPunch(18)
+		burst(from, (hit :: BasePart).Color, 40, 35)
+	end)
+end
+player.CharacterAdded:Connect(setupCharacter)
+if player.Character then
+	task.spawn(setupCharacter, player.Character)
+end
+
+-- Spinning/bobbing decor (server tags it; motion is local so it costs no
+-- network traffic).
+local spinners: { { part: BasePart, base: CFrame, spin: number, bob: number, phase: number } } = {}
+task.spawn(function()
+	local world = workspace:WaitForChild("World", 30)
+	if not world then
+		return
+	end
+	task.wait(1)
+	for _, d in world:GetDescendants() do
+		if d:IsA("BasePart") and (d:GetAttribute("Spin") or d:GetAttribute("Bob")) then
+			table.insert(spinners, { part = d, base = d.CFrame, spin = d:GetAttribute("Spin") or 0, bob = d:GetAttribute("Bob") or 0, phase = math.random() * 6 })
+		end
+	end
+end)
+RunService.RenderStepped:Connect(function()
+	local now = os.clock()
+	for _, sp in spinners do
+		sp.part.CFrame = CFrame.new(0, math.sin(now + sp.phase) * sp.bob, 0) * sp.base * CFrame.Angles(0, math.rad(sp.spin * now), 0)
+	end
+end)
+
+-- Guide beam: a line from you to the nearest comet on your island, so the
+-- next thing to do is always visible.
+local beamA0 = Instance.new("Attachment")
+local beamA1 = Instance.new("Attachment")
+local beam = Instance.new("Beam")
+beam.Attachment0 = beamA0
+beam.Attachment1 = beamA1
+beam.Width0 = 0.5
+beam.Width1 = 0.2
+beam.FaceCamera = true
+beam.LightEmission = 1
+beam.Transparency = NumberSequence.new(0.2, 0.8)
+beam.Color = ColorSequence.new(THEME.accent)
+beam.Enabled = false
+local beamHolder = Instance.new("Part")
+beamHolder.Anchored = true
+beamHolder.CanCollide = false
+beamHolder.CanQuery = false
+beamHolder.CanTouch = false
+beamHolder.Transparency = 1
+beamHolder.Size = Vector3.new(0.2, 0.2, 0.2)
+beamHolder.Parent = workspace
+beamA0.Parent = beamHolder
+beamA1.Parent = beamHolder
+beam.Parent = beamHolder
+
+task.spawn(function()
+	while true do
+		task.wait(0.1)
+		local root = characterRoot()
+		local plotModel = lastState and lastState.plot and workspace:FindFirstChild("World") and (workspace :: any).World:FindFirstChild("Plot" .. lastState.plot)
+		local nearest: BasePart? = nil
+		if root and plotModel then
+			local best = math.huge
+			for _, child in plotModel:GetChildren() do
+				if child.Name == "Comet" and child:IsA("BasePart") then
+					local d = (child.Position - root.Position).Magnitude
+					local golden = child:GetAttribute("Golden") == true
+					if golden then
+						d *= 0.4 -- golden comets win ties
+					end
+					if d < best then
+						best, nearest = d, child
+					end
+				end
+			end
+		end
+		if root and nearest then
+			beamA0.WorldPosition = root.Position - Vector3.new(0, 1.5, 0)
+			beamA1.WorldPosition = nearest.Position
+			beam.Color = ColorSequence.new(nearest.Color)
+			beam.Enabled = true
+		else
+			beam.Enabled = false
+		end
+	end
 end)
 
 -- First-session hint, once.
 task.delay(4, function()
-	toast("Catch falling comets on your island for Stardust!")
+	toast("Run into falling comets for Stardust! Chain catches for a combo.")
 	task.wait(4)
-	toast("Starlings on your pedestals earn Stardust every second.")
+	toast("Double jump in mid-air. Glowing pads launch you between islands.")
 	request("finishTutorial")
 end)

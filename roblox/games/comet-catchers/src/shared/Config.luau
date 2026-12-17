@@ -43,11 +43,29 @@ Config.OFFLINE = {
 }
 
 Config.COMET = {
-	intervalSeconds = 12, -- one comet lands on each claimed plot this often
-	incomeSeconds = 20, -- a comet is worth this many seconds of income…
-	minReward = 10, -- …but never less than this
-	starlingChance = 0.12, -- chance a comet carries a Starling (rolled on the Dusk table)
-	despawnSeconds = 30,
+	-- Frequent, small comets: there is always something on the island to run
+	-- to. incomeSeconds chosen with golden comets and combos in the balance
+	-- sim (first Supernova ~11 min free, ~7 min with 2x).
+	intervalSeconds = 4, -- one comet lands on each claimed plot this often
+	incomeSeconds = 4, -- a comet is worth this many seconds of income…
+	minReward = 5, -- …but never less than this
+	starlingChance = 0.04, -- chance a comet carries a Starling (rolled on the Dusk table)
+	despawnSeconds = 24,
+	maxActive = 10, -- comets lying on one plot at once
+	golden = { chance = 0.06, multiplier = 5 }, -- rare, bigger, louder
+	-- Catching comets back to back builds a combo: +10% per catch, up to +100%.
+	-- Missing the window resets it, so it rewards moving, not idling.
+	combo = { windowSeconds = 6, step = 0.1, maxBonus = 1 },
+}
+
+-- Movement: faster than the Roblox default (16) because the islands are big
+-- and running to comets is the minute-to-minute action. Double jump and
+-- launch pads are client-side feel; they grant nothing.
+Config.MOVEMENT = {
+	walkSpeed = 24,
+	magnetWalkSpeed = 34, -- Comet Magnet pass: keeps its +40% promise (24 × 1.4)
+	doubleJumpPower = 55,
+	launchSeconds = 2.2, -- flight time hub ⇄ island on a launch pad
 }
 
 -- Starlings: original creatures. id → definition. -----------------------

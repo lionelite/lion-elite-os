@@ -24,12 +24,19 @@ local function simulate(Config: any, perks, maxSeconds: number, targetRebirths: 
 	local profile = Economy.newProfile(Config, now)
 	local catchRate = 0.8
 	local times = {}
+	local combo = 0
 	for second = 1, maxSeconds do
 		now += 1
 		local income = Economy.incomePerSecond(Config, profile, perks, now)
 		Economy.add(profile, income)
-		if second % Config.COMET.intervalSeconds == 0 and math.random() < catchRate then
-			Economy.add(profile, Economy.cometReward(Config, income))
+		if second % Config.COMET.intervalSeconds ~= 0 then
+			-- no comet this second
+		elseif math.random() >= catchRate then
+			combo = 0 -- a missed comet breaks the combo
+		else
+			combo += 1
+			local golden = math.random() < Config.COMET.golden.chance
+			Economy.add(profile, Economy.cometReward(Config, income, golden, combo))
 			if math.random() < Config.COMET.starlingChance then
 				Economy.addStarling(Config, profile, Capsules.roll(Config, "dusk", 1, math.random()))
 			end

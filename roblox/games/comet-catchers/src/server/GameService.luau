@@ -24,6 +24,8 @@ type Session = {
 	actionTimes: { number },
 	lastEquippedKey: string,
 	lastAdAt: number?,
+	combo: number,
+	lastCatchAt: number,
 }
 
 local sessions: { [Player]: Session } = {}
@@ -52,6 +54,10 @@ revealRemote.Parent = remotes
 local popRemote = Instance.new("RemoteEvent")
 popRemote.Name = "Pop"
 popRemote.Parent = remotes
+-- Big moments the client celebrates (Supernova, level-ups).
+local celebrateRemote = Instance.new("RemoteEvent")
+celebrateRemote.Name = "Celebrate"
+celebrateRemote.Parent = remotes
 
 -- Friends in the same server (computed at join, symmetric). IsFriendsWith
 -- yields and can fail; a failure just means no bonus for that pair.
@@ -157,6 +163,8 @@ local function pushState(player: Player)
 		paidRandomRestricted = PurchaseService.isPaidRandomRestricted(player),
 		friends = friendCount(player),
 		friendBonus = Economy.friendMult(Config, friendCount(player)),
+		plot = if session.plot then session.plot.index else nil,
+		combo = if os.clock() - session.lastCatchAt <= Config.COMET.combo.windowSeconds then session.combo else 0,
 	})
 end
 
@@ -190,27 +198,32 @@ local function dropCometsFor(player: Player, count: number, gift: string?)
 	end
 	local magnet = PurchaseService.owns(player, "cometMagnet")
 	for _ = 1, count do
-		WorldService.dropComet(session.plot, magnet, function(collector, position)
+		local golden = gift == nil and rng:NextNumber() < Config.COMET.golden.chance
+		WorldService.dropComet(session.plot, magnet, function(collector, position, wasGolden)
 			local s = sessions[collector]
 			if not s then
 				return
 			end
-			local reward = Economy.cometReward(Config, income(collector, s.profile))
+			-- Combo: consecutive catches inside the window stack a bonus.
+			local now = os.clock()
+			s.combo = if now - s.lastCatchAt <= Config.COMET.combo.windowSeconds then s.combo + 1 else 1
+			s.lastCatchAt = now
+			local reward = Economy.cometReward(Config, income(collector, s.profile), wasGolden, s.combo)
 			Economy.add(s.profile, reward)
-			popRemote:FireClient(collector, { amount = reward, position = position })
+			popRemote:FireClient(collector, { amount = reward, position = position, golden = wasGolden, combo = s.combo })
 			reachStep(collector, s.profile, "first_comet")
 			if gift then
 				if giveStarling(collector, s.profile, gift, "your welcome comet") then
 					reachStep(collector, s.profile, "welcome_gift")
 				end
-			elseif rng:NextNumber() < Config.COMET.starlingChance then
-				giveStarling(collector, s.profile, Capsules.roll(Config, "dusk", 1, rng:NextNumber()), "a comet")
+			elseif rng:NextNumber() < Config.COMET.starlingChance * (if wasGolden then 3 else 1) then
+				giveStarling(collector, s.profile, Capsules.roll(Config, "dusk", 1, rng:NextNumber()), if wasGolden then "a golden comet" else "a comet")
 			end
 			analytics(function()
-				AnalyticsService:LogEconomyEvent(collector, Enum.AnalyticsEconomyFlowType.Source, Config.CURRENCY, reward, s.profile.stardust, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "comet")
+				AnalyticsService:LogEconomyEvent(collector, Enum.AnalyticsEconomyFlowType.Source, Config.CURRENCY, reward, s.profile.stardust, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, if wasGolden then "golden_comet" else "comet")
 			end)
 			pushState(collector)
-		end, if gift then WELCOME_COLOR else nil)
+		end, if gift then WELCOME_COLOR else nil, golden)
 		task.wait(0.15)
 	end
 end
@@ -223,6 +236,7 @@ function actions.buyUpgrade(player, session)
 	local cost = Economy.upgradeCost(Config, session.profile.observatory)
 	local ok, err = Economy.buyUpgrade(Config, session.profile)
 	if ok then
+		celebrateRemote:FireClient(player, { kind = "upgrade", level = session.profile.observatory })
 		reachStep(player, session.profile, "first_upgrade")
 		analytics(function()
 			AnalyticsService:LogEconomyEvent(player, Enum.AnalyticsEconomyFlowType.Sink, Config.CURRENCY, cost, session.profile.stardust, Enum.AnalyticsEconomyTransactionType.Shop.Name, "observatory_" .. session.profile.observatory)
@@ -254,7 +268,7 @@ end
 function actions.supernova(player, session)
 	local ok, err = Economy.supernova(Config, session.profile)
 	if ok then
-		toast(player, ("SUPERNOVA! Permanent x%.1f Stardust."):format(Economy.rebirthMult(Config, session.profile.rebirths)))
+		celebrateRemote:FireClient(player, { kind = "supernova", mult = Economy.rebirthMult(Config, session.profile.rebirths), rebirths = session.profile.rebirths })
 		reachStep(player, session.profile, "first_supernova")
 		analytics(function()
 			AnalyticsService:LogCustomEvent(player, "supernova", session.profile.rebirths)
@@ -280,6 +294,16 @@ function actions.callShower(player, session)
 	end
 	session.profile.lastShowerAt = os.time()
 	task.spawn(dropCometsFor, player, 10)
+	return true, nil
+end
+
+-- Back to your own island from anywhere (also the fix for "I'm lost").
+function actions.goHome(player, session)
+	local character = player.Character
+	if not session.plot or not character then
+		return false, "NO_PLOT"
+	end
+	character:PivotTo(session.plot.spawnCFrame)
 	return true, nil
 end
 
@@ -423,7 +447,7 @@ local grantHandlers = {
 	["pass:magnet"] = function(player)
 		local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 		if humanoid then
-			humanoid.WalkSpeed = 16 * 1.4
+			humanoid.WalkSpeed = Config.MOVEMENT.magnetWalkSpeed
 		end
 		return true
 	end,
@@ -436,10 +460,8 @@ local function onCharacter(player: Player, character: Model)
 	if session and session.plot then
 		character:PivotTo(session.plot.spawnCFrame)
 	end
-	if PurchaseService.owns(player, "cometMagnet") then
-		local humanoid = character:WaitForChild("Humanoid") :: Humanoid
-		humanoid.WalkSpeed = 16 * 1.4
-	end
+	local humanoid = character:WaitForChild("Humanoid") :: Humanoid
+	humanoid.WalkSpeed = if PurchaseService.owns(player, "cometMagnet") then Config.MOVEMENT.magnetWalkSpeed else Config.MOVEMENT.walkSpeed
 end
 
 local function onPlayerAdded(player: Player)
@@ -451,7 +473,7 @@ local function onPlayerAdded(player: Player)
 	reachStep(player, profile, "joined")
 	local firstSession = Economy.isFirstSession(profile)
 
-	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "" }
+	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "", combo = 0, lastCatchAt = 0 }
 	sessions[player] = session
 
 	-- One-time pass items bought outside the game (website, another server).

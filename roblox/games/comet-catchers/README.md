@@ -7,8 +7,8 @@ Simulation, the top-scoring genre. It holds 30 of the top 100 earning slots,
 ("Steal An Egg", 128 days; "Throw Food For Animals", 73 days) share a
 collect-creatures-that-earn loop.
 
-**Loop:** claim a floating observatory island → comets crash onto it every 12 s
-→ catch them for Stardust (12% carry a Starling) → your best Starlings sit on
+**Loop:** claim a floating observatory island → comets crash onto it every 4 s (golden ones pay 5x, back-to-back catches build a combo up to +100%)
+→ catch them for Stardust (4% carry a Starling, 12% on golden ones) → your best Starlings sit on
 pedestals and earn every second → upgrade the observatory, open Star Capsules →
 **Supernova** (rebirth): Stardust and observatory reset, Starlings stay, and
 income gets a permanent ×1.5 per Supernova plus an extra pedestal.
