@@ -493,7 +493,8 @@ function WorldService.build()
 	worldFolder = Instance.new("Folder")
 	worldFolder.Name = "World"
 	worldFolder.Parent = workspace
-	workspace.FallenPartsDestroyHeight = -120
+	-- FallenPartsDestroyHeight is set in the place file (default.project.json):
+	-- game scripts lack the PluginOrOpenCloud capability needed to write it.
 	buildLighting()
 	buildHub()
 	buildSky()

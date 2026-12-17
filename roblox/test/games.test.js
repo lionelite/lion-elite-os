@@ -48,6 +48,21 @@ for (const game of games) {
     assert.match(src, /Receipts\.process\(/, 'receipts go through the idempotent processor');
   });
 
+  test(`${game}: game scripts never write capability-protected Workspace properties`, () => {
+    // Writing these from a game script throws "lacking capability PluginOrOpenCloud";
+    // Open Cloud smoke tests run WITH that capability, so only this check catches it.
+    const protectedProps = ['FallenPartsDestroyHeight', 'StreamingEnabled', 'SignalBehavior', 'StreamingMinRadius', 'StreamingTargetRadius'];
+    for (const side of ['server', 'client']) {
+      const sideDir = path.join(dir, 'src', side);
+      for (const file of fs.readdirSync(sideDir).filter((f) => f.endsWith('.luau'))) {
+        const src = fs.readFileSync(path.join(sideDir, file), 'utf8');
+        for (const prop of protectedProps) {
+          assert.doesNotMatch(src, new RegExp(`\\.${prop}\\s*=[^=]`), `${side}/${file} writes ${prop}; set it in default.project.json`);
+        }
+      }
+    }
+  });
+
   test(`${game}: saves only through UpdateAsync with the session lock`, () => {
     const src = fs.readFileSync(path.join(dir, 'src', 'server', 'DataService.luau'), 'utf8');
     assert.doesNotMatch(src, /:SetAsync\(/, 'SetAsync would bypass the lock');

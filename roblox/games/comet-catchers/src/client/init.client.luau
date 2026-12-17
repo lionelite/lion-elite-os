@@ -15,7 +15,13 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Format = require(Shared.Format)
 
-local remotes = ReplicatedStorage:WaitForChild("Remotes")
+-- The server creates Remotes when GameService starts. Never hang silently:
+-- if they are late, say so in Output so the cause is findable.
+local remotes = ReplicatedStorage:WaitForChild("Remotes", 15)
+if not remotes then
+	warn("[CometCatchers] Still waiting for ReplicatedStorage.Remotes: the server failed to start; check the server Output for a [CometCatchers] error.")
+	remotes = ReplicatedStorage:WaitForChild("Remotes")
+end
 local Action = remotes:WaitForChild("Action") :: RemoteFunction
 local StateEvent = remotes:WaitForChild("State") :: RemoteEvent
 local ToastEvent = remotes:WaitForChild("Toast") :: RemoteEvent
