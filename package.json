@@ -84,7 +84,9 @@
     "roblox:check": "node scripts/roblox-market.js check",
     "roblox:publish": "node scripts/roblox-publish.js",
     "roblox:video": "node scripts/roblox-video.js",
-    "roblox:video:ai": "node scripts/roblox-video-ai.js"
+    "roblox:video:ai": "node scripts/roblox-video-ai.js",
+    "roblox:api-restrictions": "node roblox/src/api-security.js refresh",
+    "roblox:api-check": "node roblox/src/api-security.js"
   },
   "dependencies": {
     "@openai/agents": "^0.3.0",

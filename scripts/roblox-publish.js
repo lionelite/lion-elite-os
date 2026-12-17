@@ -19,6 +19,7 @@ const { execFileSync } = require('node:child_process');
 const { createOpenCloud } = require('../roblox/src/publish/open-cloud');
 const { planStore, missingIds } = require('../roblox/src/publish/store-sync');
 const { renderStoreIds } = require('../roblox/src/publish/store-ids');
+const { scanGame } = require('../roblox/src/api-security');
 
 const GAMES_DIR = path.join(__dirname, '..', 'roblox', 'games');
 
@@ -157,6 +158,13 @@ async function main(argv = process.argv.slice(2), env = process.env, deps = {}) 
   if (command === 'upload') {
     if (typeof args.file !== 'string' || !fs.existsSync(args.file)) throw new Error('--file must point at a built place file');
     const publish = args.publish === true;
+    // Open Cloud smoke tests cannot see API a game script may not use (they run
+    // elevated), so refuse to upload source that uses any.
+    const restricted = scanGame(dir);
+    if (restricted.length) {
+      err(`Refusing to upload: ${restricted.length} use(s) of Roblox API game scripts may not call:\n${restricted.map((f) => `  ${f.file}:${f.line} ${f.kind} ${f.name} (${f.level})`).join('\n')}`);
+      return 1;
+    }
     if (publish && args['allow-partial-store'] !== true) {
       const desired = desiredStore(dir, args);
       const live = liveKeysIn(fs.readFileSync(storeIdsPath(dir), 'utf8'));

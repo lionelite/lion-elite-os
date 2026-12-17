@@ -234,6 +234,17 @@ test('upload saves without publishing by default, and refuses to publish with th
   assert.equal(roblox.state.uploads[1].request.published, true);
 });
 
+test('upload refuses source that uses API a game script may not call', async () => {
+  const game = tempGame();
+  const roblox = fakeRoblox();
+  fs.mkdirSync(path.join(game.dir, 'src', 'server'), { recursive: true });
+  fs.writeFileSync(path.join(game.dir, 'src', 'server', 'World.luau'), 'workspace.FallenPartsDestroyHeight = -120\n');
+  const r = await run(['upload', '--file', game.place], { roblox, game });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /Refusing to upload: 1 use.*\n.*World\.luau:1 property write FallenPartsDestroyHeight/);
+  assert.equal(roblox.state.uploads.length, 0);
+});
+
 test('smoke runs the game smoke script in a cloud server and passes only on ok', async () => {
   const game = tempGame();
   const roblox = fakeRoblox();

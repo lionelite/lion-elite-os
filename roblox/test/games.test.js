@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { checkOriginality } = require('../src/originality');
+const { scanGame } = require('../src/api-security');
 
 const GAMES = path.join(__dirname, '..', 'games');
 
@@ -48,19 +49,11 @@ for (const game of games) {
     assert.match(src, /Receipts\.process\(/, 'receipts go through the idempotent processor');
   });
 
-  test(`${game}: game scripts never write capability-protected Workspace properties`, () => {
-    // Writing these from a game script throws "lacking capability PluginOrOpenCloud";
-    // Open Cloud smoke tests run WITH that capability, so only this check catches it.
-    const protectedProps = ['FallenPartsDestroyHeight', 'StreamingEnabled', 'SignalBehavior', 'StreamingMinRadius', 'StreamingTargetRadius'];
-    for (const side of ['server', 'client']) {
-      const sideDir = path.join(dir, 'src', side);
-      for (const file of fs.readdirSync(sideDir).filter((f) => f.endsWith('.luau'))) {
-        const src = fs.readFileSync(path.join(sideDir, file), 'utf8');
-        for (const prop of protectedProps) {
-          assert.doesNotMatch(src, new RegExp(`\\.${prop}\\s*=[^=]`), `${side}/${file} writes ${prop}; set it in default.project.json`);
-        }
-      }
-    }
+  test(`${game}: uses no Roblox API that game scripts are not allowed to call`, () => {
+    // Engine smoke tests run with Open Cloud's elevated capability and cannot see
+    // these; versions 10-12 shipped one (FallenPartsDestroyHeight) and no world built.
+    const findings = scanGame(dir);
+    assert.deepEqual(findings.map((f) => `${f.file}:${f.line} ${f.kind} ${f.name} (${f.level})`), []);
   });
 
   test(`${game}: saves only through UpdateAsync with the session lock`, () => {
