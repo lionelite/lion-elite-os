@@ -1121,8 +1121,27 @@ local function setupCharacter(character: Model)
 			play("jump", 1.25, 0.5)
 		end
 	end)
+	-- Fall rescue: anyone who drops off the edge is put back home instead
+	-- of falling until they die (or forever, if something below failed).
+	local rescueConn: RBXScriptConnection
+	rescueConn = RunService.Heartbeat:Connect(function()
+		if not character.Parent then
+			rescueConn:Disconnect()
+			return
+		end
+		if root.Position.Y > -40 then
+			return
+		end
+		local home = player:GetAttribute("HomeSpawn")
+		local hub = workspace:FindFirstChild("HubSpawn", true)
+		local target = if typeof(home) == "CFrame" then home elseif hub and hub:IsA("BasePart") then hub.CFrame + Vector3.new(0, 4, 0) else CFrame.new(0, 8, 0)
+		root.AssemblyLinearVelocity = Vector3.zero
+		character:PivotTo(target)
+		toast("Whoops! Back to safety.")
+	end)
 	humanoid.Died:Once(function()
 		jumpConn:Disconnect()
+		rescueConn:Disconnect()
 	end)
 
 	local launchedAt = 0

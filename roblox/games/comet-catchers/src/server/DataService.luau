@@ -18,10 +18,27 @@ local AUTOSAVE_SECONDS = 60
 local CLAIM_ATTEMPTS = 5
 local CLAIM_WAIT = 6 -- seconds between attempts while another server holds the lock
 
-local store = DataStoreService:GetDataStore(Config.DATASTORE_NAME)
+local IS_STUDIO = RunService:IsStudio()
+-- pcall: in Studio with "Enable Studio Access to API Services" off this can
+-- throw, and a throw here used to stop the whole server script.
+local storeOk, storeOrErr = pcall(function()
+	return DataStoreService:GetDataStore(Config.DATASTORE_NAME)
+end)
+local store: DataStore = if storeOk then storeOrErr else nil :: any
 local jobId = if RunService:IsStudio() then "studio-" .. tostring(math.random(1e9)) else game.JobId
 
 local profiles: { [Player]: Economy.Profile } = {}
+-- Studio-only profiles used when DataStores are unreachable. They are never
+-- written anywhere, so they can never overwrite a real save.
+local scratch: { [Player]: boolean } = {}
+
+local function studioScratch(player: Player, why: string): Economy.Profile
+	warn(("[DataService] Studio: DataStores unavailable (%s). Playing on a fresh profile that will NOT be saved. Turn on Game Settings > Security > Enable Studio Access to API Services to test saving."):format(why))
+	local profile = Economy.normalize(Config, nil, os.time())
+	profiles[player] = profile
+	scratch[player] = true
+	return profile
+end
 local saving: { [Player]: boolean } = {}
 
 local function key(player: Player): string
@@ -45,6 +62,13 @@ end
 -- loaded safely. Playing on an unloaded profile would later overwrite their
 -- real save, so failing closed (kick, retry later) is the correct behaviour.
 function DataService.load(player: Player): Economy.Profile?
+	if not store then
+		if IS_STUDIO then
+			return studioScratch(player, tostring(storeOrErr))
+		end
+		player:Kick("Saving is unavailable right now. Please rejoin in a minute.")
+		return nil
+	end
 	for attempt = 1, CLAIM_ATTEMPTS do
 		local status = "error"
 		local ok, record = withRetries(function()
@@ -69,6 +93,11 @@ function DataService.load(player: Player): Economy.Profile?
 		if not player.Parent then
 			return nil
 		end
+		if IS_STUDIO and status ~= "locked" then
+			-- Studio without API access: don't make the tester wait a minute
+			-- and get kicked; give them an unsaved profile instead.
+			return studioScratch(player, tostring(record))
+		end
 		if attempt < CLAIM_ATTEMPTS then
 			task.wait(CLAIM_WAIT)
 		end
@@ -84,7 +113,7 @@ end
 -- Durable save. Returns true only when the write landed with our lock.
 function DataService.save(player: Player, release: boolean?): boolean
 	local profile = profiles[player]
-	if not profile then
+	if not profile or scratch[player] then
 		return false
 	end
 	if saving[player] and not release then
@@ -113,6 +142,7 @@ end
 function DataService.release(player: Player)
 	DataService.save(player, true)
 	profiles[player] = nil
+	scratch[player] = nil
 end
 
 function DataService.start()

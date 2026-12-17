@@ -24,6 +24,56 @@
         "ClockTime": 20.5,
         "Brightness": 2
       }
+    },
+    "Workspace": {
+      "$properties": {
+        "FallenPartsDestroyHeight": -120
+      },
+      "HubSpawn": {
+        "$className": "SpawnLocation",
+        "$properties": {
+          "Anchored": true,
+          "Neutral": true,
+          "Duration": 0,
+          "Size": [
+            12,
+            1,
+            12
+          ],
+          "Material": "Neon",
+          "Color": [
+            0.47,
+            0.706,
+            1.0
+          ],
+          "CFrame": {
+            "CFrame": {
+              "position": [
+                0,
+                3.5,
+                0
+              ],
+              "orientation": [
+                [
+                  1,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  1
+                ]
+              ]
+            }
+          }
+        }
+      }
     }
   }
 }

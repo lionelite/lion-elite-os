@@ -661,6 +661,10 @@ local function onPlayerAdded(player: Player)
 
 	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "", combo = 0, lastCatchAt = 0, song = nil }
 	sessions[player] = session
+	if session.plot then
+		-- The client's fall rescue returns the player here.
+		player:SetAttribute("HomeSpawn", session.plot.spawnCFrame)
+	end
 
 	-- One-time pass items bought outside the game (website, another server).
 	if PurchaseService.owns(player, "starterPack") then

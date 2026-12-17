@@ -124,7 +124,10 @@ local function buildHub()
 		Color = Color3.fromRGB(70, 75, 110),
 		Parent = worldFolder,
 	})
-	local spawn = Instance.new("SpawnLocation")
+	-- The place file ships a HubSpawn so there is a floor even before (or
+	-- without) this script; adopt it rather than adding a second spawn.
+	local existing = workspace:FindFirstChild("HubSpawn")
+	local spawn = if existing and existing:IsA("SpawnLocation") then existing else Instance.new("SpawnLocation")
 	spawn.Name = "HubSpawn"
 	spawn.Anchored = true
 	spawn.Size = Vector3.new(12, 1, 12)
