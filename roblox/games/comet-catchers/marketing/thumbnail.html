@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Baloo+2:wght@800&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0830; }
+  svg { display: block; }
+  .title { font-family: 'Lilita One', sans-serif; }
+  .tag { font-family: 'Baloo 2', sans-serif; font-weight: 800; }
+</style>
+</head>
+<body>
+<svg id="art" width="1920" height="1080" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+const v = new URLSearchParams(location.search).get('v') || '1';
+const S = document.getElementById('art');
+const NS = 'http://www.w3.org/2000/svg';
+let seed = v === '1' ? 7 : 19;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const el = (tag, attrs, parent = S) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+
+const defs = el('defs', {});
+defs.innerHTML = `
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#090627"/><stop offset=".55" stop-color="#2a1270"/><stop offset="1" stop-color="#6b2a9e"/>
+  </linearGradient>
+  <radialGradient id="nebA" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ff5fb0" stop-opacity=".55"/><stop offset="1" stop-color="#ff5fb0" stop-opacity="0"/></radialGradient>
+  <radialGradient id="nebB" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#3fd9ff" stop-opacity=".45"/><stop offset="1" stop-color="#3fd9ff" stop-opacity="0"/></radialGradient>
+  <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".35" stop-color="#fff6c8" stop-opacity=".9"/><stop offset="1" stop-color="#ffd36b" stop-opacity="0"/></radialGradient>
+  <linearGradient id="tail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7de8ff" stop-opacity="0"/><stop offset=".7" stop-color="#9ff0ff" stop-opacity=".55"/><stop offset="1" stop-color="#ffffff" stop-opacity=".95"/></linearGradient>
+  <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b2f9c"/><stop offset="1" stop-color="#1c1150"/></linearGradient>
+  <linearGradient id="ped" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9e4ff"/><stop offset="1" stop-color="#8a7fd6"/></linearGradient>
+  <linearGradient id="titleFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff7b0"/><stop offset=".55" stop-color="#ffc63d"/><stop offset="1" stop-color="#ff8a1f"/></linearGradient>
+  <filter id="blur"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+  <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#12052e" flood-opacity=".85"/></filter>`;
+
+// sky + nebulae
+el('rect', { width: 1920, height: 1080, fill: 'url(#sky)' });
+el('ellipse', { cx: v === '1' ? 1450 : 380, cy: 300, rx: 700, ry: 420, fill: 'url(#nebA)' });
+el('ellipse', { cx: v === '1' ? 350 : 1500, cy: 420, rx: 650, ry: 380, fill: 'url(#nebB)' });
+
+// stars
+for (let i = 0; i < 260; i++) {
+  const r = rnd() < .08 ? 2.8 : rnd() * 1.6 + .4;
+  el('circle', { cx: rnd() * 1920, cy: rnd() * 820, r, fill: '#fff', opacity: .35 + rnd() * .65 });
+}
+// sparkle stars
+const sparkle = (x, y, s, c = '#fff') => el('path', { d: `M${x} ${y - s} Q${x + s * .18} ${y - s * .18} ${x + s} ${y} Q${x + s * .18} ${y + s * .18} ${x} ${y + s} Q${x - s * .18} ${y + s * .18} ${x - s} ${y} Q${x - s * .18} ${y - s * .18} ${x} ${y - s}Z`, fill: c });
+
+// comets
+const comet = (x, y, len, size, angle) => {
+  const g = el('g', { transform: `translate(${x} ${y}) rotate(${angle})` });
+  el('rect', { x: -len, y: -size * .55, width: len, height: size * 1.1, rx: size * .55, fill: 'url(#tail)', filter: 'url(#soft)' }, g);
+  el('rect', { x: -len * .7, y: -size * .22, width: len * .7, height: size * .44, rx: size * .22, fill: 'url(#tail)' }, g);
+  el('circle', { r: size * 2.6, fill: 'url(#glow)' }, g);
+  el('circle', { r: size * .75, fill: '#fffbe6' }, g);
+};
+const comets = v === '1'
+  ? [[1560, 250, 520, 30, 32], [1180, 120, 360, 18, 32], [420, 170, 300, 14, 32], [1760, 520, 300, 16, 32], [860, 300, 240, 12, 32]]
+  : [[560, 230, 560, 32, 28], [1380, 140, 340, 18, 28], [1700, 360, 280, 15, 28], [250, 520, 240, 12, 28]];
+comets.forEach(c => comet(...c));
+
+// ground
+el('path', { d: 'M0 860 Q480 790 960 820 T1920 800 V1080 H0Z', fill: 'url(#ground)' });
+el('path', { d: 'M0 860 Q480 790 960 820 T1920 800', fill: 'none', stroke: '#9d8bff', 'stroke-width': 4, opacity: .6 });
+
+// Starling creature: round glowing body, ears, big eyes, little feet
+const starling = (x, y, r, color, look = 0) => {
+  const g = el('g', { transform: `translate(${x} ${y})`, filter: 'url(#shadow)' });
+  el('circle', { r: r * 1.7, fill: color, opacity: .28, filter: 'url(#blur)' }, g);
+  el('path', { d: `M${-r * .7} ${-r * .55} L${-r * .95} ${-r * 1.35} L${-r * .2} ${-r * .9}Z`, fill: color }, g);
+  el('path', { d: `M${r * .7} ${-r * .55} L${r * .95} ${-r * 1.35} L${r * .2} ${-r * .9}Z`, fill: color }, g);
+  el('ellipse', { rx: r, ry: r * .92, fill: color }, g);
+  el('ellipse', { cx: -r * .3, cy: -r * .35, rx: r * .35, ry: r * .22, fill: '#fff', opacity: .45 }, g);
+  for (const s of [-1, 1]) {
+    el('ellipse', { cx: s * r * .34 + look, cy: -r * .05, rx: r * .2, ry: r * .26, fill: '#1b0f3d' }, g);
+    el('circle', { cx: s * r * .34 + look + r * .07, cy: -r * .14, r: r * .075, fill: '#fff' }, g);
+    el('ellipse', { cx: s * r * .62, cy: r * .28, rx: r * .13, ry: r * .07, fill: '#ff7aa8', opacity: .7 }, g);
+  }
+  el('path', { d: `M${-r * .12} ${r * .3} Q0 ${r * .42} ${r * .12} ${r * .3}`, stroke: '#1b0f3d', 'stroke-width': r * .06, fill: 'none', 'stroke-linecap': 'round' }, g);
+  sparkle(x + r * .95, y - r * .95, r * .22, '#fff');
+};
+const pedestal = (x, y, w) => {
+  el('ellipse', { cx: x, cy: y + 48, rx: w * .62, ry: 16, fill: '#12093a', opacity: .55 });
+  el('path', { d: `M${x - w / 2} ${y} L${x - w * .38} ${y + 44} H${x + w * .38} L${x + w / 2} ${y}Z`, fill: 'url(#ped)' });
+  el('ellipse', { cx: x, cy: y, rx: w / 2, ry: 16, fill: '#f6f2ff' });
+  el('ellipse', { cx: x, cy: y, rx: w / 2 - 10, ry: 10, fill: '#b9a9ff' });
+};
+
+if (v === '1') {
+  const row = [[330, 860, 64, '#78d8ff'], [620, 840, 78, '#b77bff'], [1300, 845, 78, '#5dffb0'], [1590, 860, 64, '#ffb347']];
+  row.forEach(([x, y, r, c], i) => { pedestal(x, y, r * 2.6); starling(x, y - r * 1.05, r, c, i < 2 ? 4 : -4); });
+  pedestal(960, 820, 260);
+  starling(960, 700, 112, '#ff5fae', 0);
+  // title
+  const t = el('text', { x: 960, y: 300, 'text-anchor': 'middle', class: 'title', 'font-size': 210, fill: 'url(#titleFill)', stroke: '#2b0f5e', 'stroke-width': 18, 'paint-order': 'stroke', filter: 'url(#shadow)' });
+  t.textContent = 'COMET CATCHERS';
+  const s = el('text', { x: 960, y: 395, 'text-anchor': 'middle', class: 'tag', 'font-size': 64, fill: '#ffffff', stroke: '#2b0f5e', 'stroke-width': 10, 'paint-order': 'stroke' });
+  s.textContent = 'Catch comets. Hatch Starlings.';
+  sparkle(255, 215, 34, '#fff3a6'); sparkle(1680, 200, 28, '#fff3a6');
+} else {
+  // capsule cracking open with a legendary Starling
+  el('circle', { cx: 1320, cy: 560, r: 330, fill: '#ffd36b', opacity: .3, filter: 'url(#blur)' });
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    el('path', { d: `M1320 560 L${1320 + Math.cos(a - .06) * 520} ${560 + Math.sin(a - .06) * 520} L${1320 + Math.cos(a + .06) * 520} ${560 + Math.sin(a + .06) * 520}Z`, fill: '#fff4c2', opacity: .12 });
+  }
+  el('path', { d: 'M1130 760 Q1130 900 1320 900 Q1510 900 1510 760 L1470 740 L1430 770 L1390 735 L1350 772 L1310 738 L1270 770 L1230 736 L1190 768 Z', fill: '#9ec8ff', stroke: '#2b0f5e', 'stroke-width': 8 });
+  el('path', { d: 'M1145 770 Q1150 860 1320 875', stroke: '#fff', 'stroke-width': 10, fill: 'none', opacity: .5, 'stroke-linecap': 'round' });
+  starling(1320, 600, 150, '#ffa53d', -6);
+  starling(420, 790, 70, '#78d8ff', 8);
+  starling(640, 830, 54, '#5dffb0', 8);
+  const t = el('text', { x: 560, y: 300, 'text-anchor': 'middle', class: 'title', 'font-size': 190, fill: 'url(#titleFill)', stroke: '#2b0f5e', 'stroke-width': 17, 'paint-order': 'stroke', filter: 'url(#shadow)' });
+  t.textContent = 'COMET';
+  const t2 = el('text', { x: 560, y: 480, 'text-anchor': 'middle', class: 'title', 'font-size': 190, fill: 'url(#titleFill)', stroke: '#2b0f5e', 'stroke-width': 17, 'paint-order': 'stroke', filter: 'url(#shadow)' });
+  t2.textContent = 'CATCHERS';
+  const s = el('text', { x: 560, y: 580, 'text-anchor': 'middle', class: 'tag', 'font-size': 58, fill: '#ffffff', stroke: '#2b0f5e', 'stroke-width': 10, 'paint-order': 'stroke' });
+  s.textContent = 'Hatch a Legendary!';
+  sparkle(1600, 380, 36, '#fff3a6'); sparkle(1060, 420, 26, '#fff3a6'); sparkle(1560, 820, 22, '#fff');
+}
+document.fonts.ready.then(() => document.body.setAttribute('data-ready', '1'));
+</script>
+</body>
+</html>
