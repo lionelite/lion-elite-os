@@ -671,7 +671,7 @@ Standalone modules that share the repo but not the architecture above:
   publish) in the `roblox-publish` environment, and smoke-tests the saved version
   before publishing it. **Never run against Roblox yet:** it needs the owner's
   user-owned API key (group keys cannot publish), universe and place ids; tests
-  use a fake Roblox. **Video teardowns** (2026-12-15): `roblox/video-teardown/PROMPT.md`
+  use a fake Roblox. **First live run (2026-12-17):** universe 10789200285 / place 92022060609795 (owner skyloomgames); 19 store items created, version 7 saved and smoke-tested OK. Uploads failed with a misleading "Server is busy" (both the assets and legacy versions endpoints, even for an empty place) until **Team Create was turned off** (Studio: File → Experience Settings → Basic Info → Team Create). Keep it off. GitHub secrets/variables could not be set from the sandbox (proxy refuses Actions paths), so the owner must add them by hand. **Video teardowns** (2026-12-15): `roblox/video-teardown/PROMPT.md`
   is a prompt the owner pastes into ChatGPT with a gameplay video; it returns a
   timestamped teardown plus an original concept as JSON, and
   `npm run roblox:video -- reply.json` (`roblox/src/video-teardown.js`) checks it.
