@@ -19,6 +19,9 @@ export type Profile = {
 	lastShowerAt: number,
 	ftue: { [string]: boolean }, -- onboarding steps already reached (logged once)
 	sky: any, -- sky songs, marks, chart claims and index (rules in Songs.luau)
+	level: number, -- player level (rules in Levels.luau)
+	xp: number, -- progress inside the current level
+	zones: { [string]: boolean }, -- galaxy zone runs cleared at least once
 }
 
 export type Perks = {
@@ -54,6 +57,9 @@ function Economy.newProfile(config: any, now: number): Profile
 			chart = { glimmer = true },
 			index = { glimmer = true },
 		},
+		level = 1,
+		xp = 0,
+		zones = {},
 	}
 end
 

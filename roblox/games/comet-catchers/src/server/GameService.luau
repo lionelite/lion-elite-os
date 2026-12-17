@@ -12,6 +12,7 @@ local Config = require(Shared.Config)
 local Economy = require(Shared.Economy)
 local Capsules = require(Shared.Capsules)
 local Songs = require(Shared.Songs)
+local Levels = require(Shared.Levels)
 
 local DataService = require(script.Parent.DataService)
 local PurchaseService = require(script.Parent.PurchaseService)
@@ -28,9 +29,12 @@ type Session = {
 	combo: number,
 	lastCatchAt: number,
 	song: { id: string, index: number }?,
+	beaconAt: { [string]: number }, -- os.clock() of the last paid beacon per zone
 }
 
 local sessions: { [Player]: Session } = {}
+local dropZoneComet: (WorldService.Zone) -> ()
+local onBeacon: (Player, WorldService.Zone) -> ()
 local rng = Random.new()
 local serverBoostUntil = 0
 local SHOWER_COOLDOWN = 10 * 60
@@ -191,6 +195,29 @@ local function pushState(player: Player)
 			}
 			else nil,
 		combo = if os.clock() - session.lastCatchAt <= Config.COMET.combo.windowSeconds then session.combo else 0,
+		level = profile.level,
+		xp = profile.xp,
+		xpToNext = Levels.xpToNext(Config, profile.level),
+		nextZone = (function()
+			local z = Levels.nextZone(Config, profile.level)
+			return if z then { name = z.name, level = z.level } else nil
+		end)(),
+		-- The first open zone whose run has not been cleared yet (for goals).
+		openZone = (function()
+			for _, z in Config.ZONES do
+				if z.beaconXp and profile.level >= z.level and not profile.zones[z.id] then
+					return z.name
+				end
+			end
+			return nil
+		end)(),
+		zonesCleared = (function()
+			local n = 0
+			for _ in profile.zones do
+				n += 1
+			end
+			return n
+		end)(),
 	})
 end
 
@@ -216,6 +243,55 @@ end
 
 local WELCOME_COLOR = Color3.fromRGB(120, 220, 255)
 
+-- Walk speed comes from level (and the Comet Magnet pass on top).
+local function applySpeed(player: Player)
+	local session = sessions[player]
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if session and humanoid then
+		humanoid.WalkSpeed = Levels.walkSpeed(Config, session.profile.level, PurchaseService.owns(player, "cometMagnet"))
+	end
+end
+
+-- All XP goes through here, so every level-up is paid and celebrated once.
+local function grantXp(player: Player, amount: number)
+	local session = sessions[player]
+	if not session then
+		return
+	end
+	local up = Levels.addXp(Config, session.profile, amount)
+	if not up then
+		return
+	end
+	local profile = session.profile
+	local payout = math.floor(math.max(income(player, profile), 5) * Config.LEVELS.levelUpSeconds * (up.to - up.from))
+	Economy.add(profile, payout)
+	local unlocked = {}
+	for _, z in Config.ZONES do
+		if z.level > up.from and z.level <= up.to then
+			table.insert(unlocked, z.name)
+		end
+	end
+	applySpeed(player)
+	celebrateRemote:FireClient(player, {
+		kind = "levelup",
+		level = up.to,
+		payout = payout,
+		speed = Levels.walkSpeed(Config, up.to),
+		unlocked = unlocked,
+	})
+	analytics(function()
+		AnalyticsService:LogProgressionEvent(player, "level", Enum.AnalyticsProgressionType.Complete, up.to)
+	end)
+end
+
+-- Combo: consecutive catches inside the window stack a bonus.
+local function registerCatch(s: Session): number
+	local now = os.clock()
+	s.combo = if now - s.lastCatchAt <= Config.COMET.combo.windowSeconds then s.combo + 1 else 1
+	s.lastCatchAt = now
+	return s.combo
+end
+
 -- `gift` makes every comet in this drop carry that Starling (welcome comet).
 local function dropCometsFor(player: Player, count: number, gift: string?)
 	local session = sessions[player]
@@ -230,12 +306,10 @@ local function dropCometsFor(player: Player, count: number, gift: string?)
 			if not s then
 				return
 			end
-			-- Combo: consecutive catches inside the window stack a bonus.
-			local now = os.clock()
-			s.combo = if now - s.lastCatchAt <= Config.COMET.combo.windowSeconds then s.combo + 1 else 1
-			s.lastCatchAt = now
+			registerCatch(s)
 			local reward = Economy.cometReward(Config, income(collector, s.profile), wasGolden, s.combo)
 			Economy.add(s.profile, reward)
+			grantXp(collector, Levels.cometXp(Config, "home", wasGolden))
 			popRemote:FireClient(collector, { amount = reward, position = position, golden = wasGolden, combo = s.combo })
 			reachStep(collector, s.profile, "first_comet")
 			if gift then
@@ -252,6 +326,59 @@ local function dropCometsFor(player: Player, count: number, gift: string?)
 		end, if gift then WELCOME_COLOR else nil, golden)
 		task.wait(0.15)
 	end
+end
+
+-- Galaxy zones ----------------------------------------------------------------
+
+local function canCatchIn(zone: WorldService.Zone): (Player) -> boolean
+	return function(player)
+		local s = sessions[player]
+		return s ~= nil and s.profile.level >= zone.def.level
+	end
+end
+
+function dropZoneComet(zone: WorldService.Zone)
+	local golden = rng:NextNumber() < Config.COMET.golden.chance
+	WorldService.dropZoneComet(zone, canCatchIn(zone), function(collector, position, wasGolden)
+		local s = sessions[collector]
+		if not s then
+			return
+		end
+		registerCatch(s)
+		local reward = Economy.cometReward(Config, income(collector, s.profile), wasGolden, s.combo) * zone.def.reward
+		Economy.add(s.profile, reward)
+		popRemote:FireClient(collector, { amount = reward, position = position, golden = wasGolden, combo = s.combo })
+		grantXp(collector, Levels.cometXp(Config, zone.def.id, wasGolden))
+		if rng:NextNumber() < Config.COMET.starlingChance * (if wasGolden then 3 else 1) then
+			giveStarling(collector, s.profile, Capsules.roll(Config, "dusk", 1, rng:NextNumber()), "a " .. zone.def.name .. " comet")
+		end
+		analytics(function()
+			AnalyticsService:LogEconomyEvent(collector, Enum.AnalyticsEconomyFlowType.Source, Config.CURRENCY, reward, s.profile.stardust, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "zone_comet_" .. zone.def.id)
+		end)
+		pushState(collector)
+	end, golden)
+end
+
+function onBeacon(player: Player, zone: WorldService.Zone)
+	local session = sessions[player]
+	if not session or session.profile.level < zone.def.level then
+		return
+	end
+	local id = zone.def.id
+	local last = session.beaconAt[id]
+	if last and os.clock() - last < Config.LEVELS.beaconCooldown then
+		return
+	end
+	session.beaconAt[id] = os.clock()
+	local stardust, xp, first = Levels.beaconReward(Config, session.profile, id, income(player, session.profile))
+	session.profile.zones[id] = true
+	Economy.add(session.profile, stardust)
+	celebrateRemote:FireClient(player, { kind = "beacon", zone = zone.def.name, stardust = stardust, xp = xp, first = first })
+	grantXp(player, xp)
+	analytics(function()
+		AnalyticsService:LogProgressionEvent(player, "zone_" .. id, Enum.AnalyticsProgressionType.Complete, 1)
+	end)
+	pushState(player)
 end
 
 -- Client actions -----------------------------------------------------------
@@ -400,6 +527,11 @@ local function onMarker(player: Player, plot: WorldService.Plot, letter: string)
 	end
 
 	local result = Songs.complete(Config, session.profile.sky, song.id, os.time() // 86400)
+	if result.firstClear then
+		grantXp(player, Config.LEVELS.songXp)
+	elseif result.marksGained > 0 then
+		grantXp(player, Config.LEVELS.practiceXp)
+	end
 	WorldService.showWhale(plot, Songs.whalePoints(Config, session.profile.sky))
 	celebrateRemote:FireClient(player, {
 		kind = "song",
@@ -631,10 +763,7 @@ local grantHandlers = {
 		return true
 	end,
 	["pass:magnet"] = function(player)
-		local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			humanoid.WalkSpeed = Config.MOVEMENT.magnetWalkSpeed
-		end
+		applySpeed(player)
 		return true
 	end,
 }
@@ -646,8 +775,8 @@ local function onCharacter(player: Player, character: Model)
 	if session and session.plot then
 		character:PivotTo(session.plot.spawnCFrame)
 	end
-	local humanoid = character:WaitForChild("Humanoid") :: Humanoid
-	humanoid.WalkSpeed = if PurchaseService.owns(player, "cometMagnet") then Config.MOVEMENT.magnetWalkSpeed else Config.MOVEMENT.walkSpeed
+	character:WaitForChild("Humanoid")
+	applySpeed(player)
 end
 
 local function onPlayerAdded(player: Player)
@@ -659,7 +788,7 @@ local function onPlayerAdded(player: Player)
 	reachStep(player, profile, "joined")
 	local firstSession = Economy.isFirstSession(profile)
 
-	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "", combo = 0, lastCatchAt = 0, song = nil }
+	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "", combo = 0, lastCatchAt = 0, song = nil, beaconAt = {} }
 	sessions[player] = session
 	if session.plot then
 		-- The client's fall rescue returns the player here.
@@ -737,6 +866,30 @@ function GameService.start()
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
 	for _, player in Players:GetPlayers() do
 		task.spawn(onPlayerAdded, player)
+	end
+
+	-- Galaxy zones: comets (and meteors) fall only while someone is there.
+	WorldService.setZoneHandlers(onBeacon)
+	for _, zone in WorldService.getZones() do
+		task.spawn(function()
+			while true do
+				task.wait(zone.def.cometSeconds)
+				local present, eligible = false, false
+				for player, session in sessions do
+					local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if root and WorldService.inZone(zone, root.Position) then
+						present = true
+						eligible = eligible or session.profile.level >= zone.def.level
+					end
+				end
+				if eligible then
+					dropZoneComet(zone)
+				end
+				if present and zone.def.meteors and rng:NextNumber() < 0.8 then
+					WorldService.dropMeteor(zone)
+				end
+			end
+		end)
 	end
 
 	-- Income tick: once a second for everyone.

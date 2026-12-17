@@ -112,6 +112,7 @@ local function launchPad(at: CFrame, target: Vector3, color: Color3, name: strin
 	light(pad, color, 14, 2)
 	sparkleEmitter(pad, color, 6)
 	billboard(pad, Vector3.new(0, 5, 0), UDim2.fromOffset(160, 32), name)
+	return pad
 end
 
 local function buildHub()
@@ -489,6 +490,8 @@ local function buildPlot(index: number): Plot
 	return plot
 end
 
+local buildZones: () -> () -- defined with the zones, below
+
 function WorldService.build()
 	worldFolder = Instance.new("Folder")
 	worldFolder.Name = "World"
@@ -501,6 +504,7 @@ function WorldService.build()
 	for i = 1, PLOT_COUNT do
 		plots[i] = buildPlot(i)
 	end
+	buildZones()
 end
 
 -- Read-only access for the cloud smoke test.
@@ -647,23 +651,24 @@ end
 -- Drop one comet onto a random spot of the plot. `onCollect(player, position)` fires
 -- once, for the plot owner only, when they touch it (or immediately on
 -- landing if `magnet` is true).
-function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player, Vector3, boolean) -> (), color: Color3?, golden: boolean?)
-	local active = 0
-	for _, child in plot.model:GetChildren() do
-		if child.Name == "Comet" then
-			active += 1
-		end
-	end
-	if active >= Config.COMET.maxActive then
-		return
-	end
+-- One comet: a telegraphed fall, a landing shockwave, an idle bob, and a
+-- single collect. Shared by home islands and galaxy zones.
+type CometOptions = {
+	parent: Instance,
+	landing: CFrame,
+	golden: boolean?,
+	color: Color3?,
+	despawnSeconds: number,
+	canCollect: (Player) -> boolean,
+	onCollect: (Player, Vector3, boolean) -> (),
+	autoCollect: Player?, -- Comet Magnet: collected for this player on landing
+}
 
-	local half = ISLAND_SIZE / 2 - Vector3.new(6, 0, 6)
-	local hx, hz = math.floor(half.X), math.floor(half.Z)
-	local localPos = Vector3.new(math.random(-hx, hx), ISLAND_SIZE.Y / 2 + 1.8, math.random(-hz, hz))
-	local landing = plot.island.CFrame * CFrame.new(localPos)
-	local special = golden or color ~= nil
-	local tint = color or (if golden then Color3.fromRGB(255, 200, 40) else Color3.fromRGB(255, 225, 140))
+local function spawnComet(o: CometOptions)
+	local landing = o.landing
+	local golden = o.golden == true
+	local special = golden or o.color ~= nil
+	local tint = o.color or (if golden then Color3.fromRGB(255, 200, 40) else Color3.fromRGB(255, 225, 140))
 
 	-- Telegraph: a glowing ring where it will land, so players run to it.
 	local marker = part({
@@ -677,7 +682,7 @@ function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player,
 		CanCollide = false,
 		CanQuery = false,
 		CastShadow = false,
-		Parent = plot.model,
+		Parent = o.parent,
 	})
 	TweenService:Create(marker, TweenInfo.new(1.4), { Size = Vector3.new(0.2, if special then 10 else 7, if special then 10 else 7), Transparency = 0.6 }):Play()
 
@@ -689,9 +694,9 @@ function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player,
 		Material = Enum.Material.Neon,
 		Color = tint,
 		CanCollide = false,
-		Parent = plot.model,
+		Parent = o.parent,
 	})
-	comet:SetAttribute("Golden", golden == true)
+	comet:SetAttribute("Golden", golden)
 	light(comet, tint, if special then 22 else 12, if special then 4 else 2)
 	local trail = Instance.new("Fire")
 	trail.Color = if golden then Color3.fromRGB(255, 170, 30) else Color3.fromRGB(255, 180, 80)
@@ -706,13 +711,13 @@ function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player,
 
 	local collected = false
 	local function collect(player: Player)
-		if collected or player ~= plot.owner then
+		if collected or not o.canCollect(player) then
 			return
 		end
 		collected = true
 		local position = comet.Position
 		comet:Destroy()
-		onCollect(player, position, golden == true)
+		o.onCollect(player, position, golden)
 	end
 
 	local fall = TweenService:Create(comet, TweenInfo.new(1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { CFrame = landing })
@@ -733,7 +738,7 @@ function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
-			Parent = plot.model,
+			Parent = o.parent,
 		})
 		TweenService:Create(wave, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(0.3, 16, 16), Transparency = 1 }):Play()
 		task.delay(0.55, function()
@@ -743,8 +748,8 @@ function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player,
 		TweenService:Create(comet, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
 			CFrame = landing * CFrame.new(0, 0.7, 0),
 		}):Play()
-		if magnet and plot.owner then
-			collect(plot.owner)
+		if o.autoCollect then
+			collect(o.autoCollect)
 			return
 		end
 		comet.Touched:Connect(function(hit)
@@ -757,7 +762,7 @@ function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player,
 	end)
 	fall:Play()
 
-	task.delay(Config.COMET.despawnSeconds, function()
+	task.delay(o.despawnSeconds, function()
 		if marker.Parent then
 			marker:Destroy()
 		end
@@ -765,6 +770,309 @@ function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player,
 			comet:Destroy()
 		end
 	end)
+end
+
+local function countComets(parent: Instance): number
+	local active = 0
+	for _, child in parent:GetChildren() do
+		if child.Name == "Comet" then
+			active += 1
+		end
+	end
+	return active
+end
+
+function WorldService.dropComet(plot: Plot, magnet: boolean, onCollect: (Player, Vector3, boolean) -> (), color: Color3?, golden: boolean?)
+	if countComets(plot.model) >= Config.COMET.maxActive then
+		return
+	end
+	local half = ISLAND_SIZE / 2 - Vector3.new(6, 0, 6)
+	local hx, hz = math.floor(half.X), math.floor(half.Z)
+	local localPos = Vector3.new(math.random(-hx, hx), ISLAND_SIZE.Y / 2 + 1.8, math.random(-hz, hz))
+	spawnComet({
+		parent = plot.model,
+		landing = plot.island.CFrame * CFrame.new(localPos),
+		golden = golden,
+		color = color,
+		despawnSeconds = Config.COMET.despawnSeconds,
+		canCollect = function(player)
+			return player == plot.owner
+		end,
+		onCollect = onCollect,
+		autoCollect = if magnet then plot.owner else nil,
+	})
+end
+
+-- Galaxy zones -----------------------------------------------------------------
+-- Each zone is a run of floating platforms heading outward from the hub,
+-- reached by its own launch pad. Higher zones: further, higher, wider gaps,
+-- smaller platforms, then moving and fading platforms and meteor strikes.
+-- The beacon at the end pays the run bonus and launches you home.
+
+export type Zone = {
+	index: number,
+	def: any,
+	model: Model,
+	platforms: { BasePart },
+	center: Vector3,
+	radius: number,
+	beacon: BasePart,
+}
+
+local zones: { Zone } = {}
+local beaconHandler: (Player, Zone) -> () = function(_player, _zone) end
+
+function WorldService.setZoneHandlers(onBeacon: (Player, Zone) -> ())
+	beaconHandler = onBeacon
+end
+
+local function zoneColor(def: any): Color3
+	return Color3.fromRGB(def.color[1], def.color[2], def.color[3])
+end
+
+local function buildZone(index: number, def: any, hubSpawnTop: Vector3): Zone
+	-- Each zone heads out through a gap between the six home islands (which
+	-- sit every 60 degrees from 0).
+	local GAP_DEGREES = { 30, 150, 270, 90 }
+	local angle = math.rad(GAP_DEGREES[(index - 2) % #GAP_DEGREES + 1])
+	local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
+	local side = Vector3.new(-dir.Z, 0, dir.X)
+	local color = zoneColor(def)
+	local model = Instance.new("Model")
+	model.Name = "Zone_" .. def.id
+	model.Parent = worldFolder
+
+	local step = def.gap + def.platformSize
+	local platforms: { BasePart } = {}
+	local trims: { BasePart } = {}
+	local rng = Random.new(index * 7919)
+	for i = 1, def.platforms do
+		local zig = if i == 1 or i == def.platforms then 0 else (if i % 2 == 0 then 1 else -1) * rng:NextNumber(0.1, 0.25) * def.platformSize -- small, so a hop is never much longer than its gap
+		local pos = dir * (def.distance + (i - 1) * step) + side * zig + Vector3.new(0, def.height + (i - 1) * 1.5, 0)
+		local size = if i == 1 or i == def.platforms then def.platformSize + 10 else def.platformSize
+		local platform = part({
+			Name = "ZonePlatform",
+			Size = Vector3.new(size, 3, size),
+			CFrame = CFrame.lookAt(pos, pos + dir),
+			Material = Enum.Material.Slate,
+			Color = color:Lerp(Color3.fromRGB(40, 40, 60), 0.55),
+			Parent = model,
+		})
+		-- Neon trim so the path reads at night and at speed.
+		trims[i] = part({
+			Name = "Trim",
+			Size = Vector3.new(size + 0.6, 0.4, size + 0.6),
+			CFrame = platform.CFrame * CFrame.new(0, -1.4, 0),
+			Material = Enum.Material.Neon,
+			Color = color,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = model,
+		})
+		light(platform, color, 18, 1.2)
+		table.insert(platforms, platform)
+	end
+
+	-- Hazards on the middle platforms only: the start and the beacon stay safe.
+	for i = 2, def.platforms - 1 do
+		local platform = platforms[i]
+		local roll = rng:NextNumber()
+		if roll < def.moving then
+			-- Slide side to side; it will not carry you, so time the landing.
+			local home = platform.CFrame
+			local swing = rng:NextNumber(6, 9) * (if i % 2 == 0 then 1 else -1)
+			local period = rng:NextNumber(3.5, 5.5)
+			for _, piece in { platform, trims[i] } do
+				TweenService:Create(piece, TweenInfo.new(period, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+					CFrame = piece.CFrame * CFrame.new(swing, 0, 0),
+				}):Play()
+			end
+			platform:SetAttribute("Moving", true)
+			platform:SetAttribute("Home", home)
+		elseif roll < def.moving + def.fading then
+			-- Fades out on a cycle, with a flicker first as a warning.
+			platform:SetAttribute("Fading", true)
+			local offset = rng:NextNumber(0, 4)
+			task.spawn(function()
+				task.wait(offset)
+				while platform.Parent do
+					platform.Transparency = 0
+					platform.CanCollide = true
+					task.wait(3)
+					for _ = 1, 4 do
+						platform.Transparency = 0.5
+						task.wait(0.12)
+						platform.Transparency = 0
+						task.wait(0.12)
+					end
+					platform.Transparency = 0.85
+					platform.CanCollide = false
+					task.wait(1.6)
+				end
+			end)
+		end
+	end
+
+	-- Sign at the start of the run.
+	billboard(platforms[1], Vector3.new(0, 9, 0), UDim2.fromOffset(320, 60), ("%s\nLevel %d"):format(def.name, def.level)).TextColor3 = color
+
+	-- Beacon: a tall light at the end. Touching its pad pays the run bonus
+	-- (server) and launches you back to the hub (client, as any launch pad).
+	local last = platforms[#platforms]
+	local pillar = part({
+		Name = "BeaconPillar",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(60, 2.5, 2.5),
+		CFrame = last.CFrame * CFrame.new(0, 31.5, 4) * CFrame.Angles(0, 0, math.rad(90)),
+		Material = Enum.Material.Neon,
+		Color = color,
+		CanCollide = false,
+		CanQuery = false,
+		Parent = model,
+	})
+	light(pillar, color, 60, 5)
+	sparkleEmitter(pillar, color, 20)
+	local beacon = launchPad(last.CFrame * CFrame.new(0, 1.55, 0), hubSpawnTop, color, "Beacon: run bonus → Hub")
+	beacon.Parent = model
+	beacon:SetAttribute("Beacon", def.id)
+	beacon:SetAttribute("LaunchSeconds", 3.5)
+
+	-- Hub launch pad for this zone, locked below its level (client checks the
+	-- level before launching; the server only pays players who qualify).
+	local padAt = CFrame.new(dir * 24 + Vector3.new(0, 3.1, 0))
+	local first = platforms[1]
+	local pad = launchPad(padAt, first.Position + Vector3.new(0, 6, 0), color, ("%s · Lv %d"):format(def.name, def.level))
+	pad:SetAttribute("LaunchLevel", def.level)
+	pad:SetAttribute("LaunchSeconds", math.clamp((first.Position - padAt.Position).Magnitude / 170, 2.2, 4.5))
+
+	local center = (platforms[1].Position + last.Position) / 2
+	local zone: Zone = {
+		index = index,
+		def = def,
+		model = model,
+		platforms = platforms,
+		center = center,
+		radius = (last.Position - platforms[1].Position).Magnitude / 2 + 60,
+		beacon = beacon,
+	}
+	beacon.Touched:Connect(function(hit)
+		local character = hit:FindFirstAncestorOfClass("Model")
+		local player = character and Players:GetPlayerFromCharacter(character)
+		if player then
+			beaconHandler(player, zone)
+		end
+	end)
+	return zone
+end
+
+function buildZones()
+	local hubTop = Vector3.new(0, 8, 0)
+	for i, def in Config.ZONES do
+		if def.platforms then
+			zones[i] = buildZone(i, def, hubTop)
+		end
+	end
+end
+
+function WorldService.getZones(): { Zone }
+	local list = {}
+	for _, z in zones do
+		table.insert(list, z)
+	end
+	return list
+end
+
+-- True when this position is inside a zone's run (used to decide where
+-- comets fall and who may catch them).
+function WorldService.inZone(zone: Zone, position: Vector3): boolean
+	local flat = Vector3.new(position.X - zone.center.X, 0, position.Z - zone.center.Z)
+	return flat.Magnitude <= zone.radius and position.Y > zone.def.height - 40 and position.Y < zone.def.height + 120
+end
+
+function WorldService.dropZoneComet(zone: Zone, canCollect: (Player) -> boolean, onCollect: (Player, Vector3, boolean) -> (), golden: boolean)
+	if countComets(zone.model) >= 8 then
+		return
+	end
+	-- Not on the first platform (too easy) and never on a faded one.
+	local choices = {}
+	for i = 2, #zone.platforms do
+		local p = zone.platforms[i]
+		if not p:GetAttribute("Fading") then
+			table.insert(choices, p)
+		end
+	end
+	local platform = choices[math.random(1, #choices)]
+	local half = platform.Size.X / 2 - 3
+	local base = platform:GetAttribute("Home") or platform.CFrame
+	spawnComet({
+		parent = zone.model,
+		landing = (base :: CFrame) * CFrame.new(math.random(-half, half), 3.3, math.random(-half, half)),
+		golden = golden,
+		despawnSeconds = zone.def.despawnSeconds,
+		canCollect = canCollect,
+		onCollect = onCollect,
+	})
+end
+
+-- Meteor strike: a red telegraph, then a blast that knocks players back
+-- (the client applies the push when it touches a "MeteorBlast").
+function WorldService.dropMeteor(zone: Zone)
+	local platform = zone.platforms[math.random(2, #zone.platforms - 1)]
+	local half = platform.Size.X / 2 - 2
+	local landing = platform.CFrame * CFrame.new(math.random(-half, half), 1.6, math.random(-half, half))
+	local red = Color3.fromRGB(255, 70, 50)
+	local warn = part({
+		Name = "MeteorWarning",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.2, 10, 10),
+		CFrame = landing * CFrame.Angles(0, 0, math.rad(90)),
+		Material = Enum.Material.Neon,
+		Color = red,
+		Transparency = 0.4,
+		CanCollide = false,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = zone.model,
+	})
+	local rock = part({
+		Name = "Meteor",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(5, 5, 5),
+		CFrame = landing * CFrame.new(-25, 110, 10),
+		Material = Enum.Material.Basalt,
+		Color = Color3.fromRGB(90, 40, 30),
+		CanCollide = false,
+		CanQuery = false,
+		Parent = zone.model,
+	})
+	local fire = Instance.new("Fire")
+	fire.Color = red
+	fire.Size = 8
+	fire.Parent = rock
+	local fall = TweenService:Create(rock, TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { CFrame = landing })
+	fall.Completed:Connect(function()
+		rock:Destroy()
+		warn:Destroy()
+		local blast = part({
+			Name = "MeteorBlast",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(4, 4, 4),
+			CFrame = landing,
+			Material = Enum.Material.Neon,
+			Color = red,
+			Transparency = 0.3,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = zone.model,
+		})
+		TweenService:Create(blast, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(16, 16, 16), Transparency = 1 }):Play()
+		task.delay(0.5, function()
+			blast:Destroy()
+		end)
+	end)
+	fall:Play()
 end
 
 return WorldService

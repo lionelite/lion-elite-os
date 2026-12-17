@@ -68,6 +68,60 @@ Config.MOVEMENT = {
 	launchSeconds = 2.2, -- flight time hub ⇄ island on a launch pad
 }
 
+-- Levels: the spine of the game. Catching comets, clearing zone runs and
+-- playing sky songs give XP. Every level makes you faster and jump higher,
+-- and new zones of the galaxy open at set levels. Rules in Levels.luau;
+-- the curve is pinned by tests/levels.spec.luau's pacing simulation.
+Config.LEVELS = {
+	maxLevel = 50,
+	xpBase = 20, -- XP from level n to n+1 = xpBase * n ^ xpGrowth
+	xpGrowth = 2.2, -- tools/levels-sweep: ~6 min to zone 2, ~2 h to zone 4, ~8 h to max
+	speedPerLevel = 0.6, -- walk speed + this per level above 1…
+	maxWalkSpeed = 52, -- …up to this
+	jumpPerLevel = 0.5, -- double jump power + this per level above 1
+	levelUpSeconds = 30, -- a level-up pays this many seconds of income
+	songXp = 120, -- first clear of a sky song
+	practiceXp = 30, -- a practice replay that earned a mark
+	beaconCooldown = 30, -- seconds before the same zone's beacon pays again
+}
+
+-- The galaxy: zones further out from the hub, each opened by level. Higher
+-- zones are harder runs (wider gaps, moving and fading platforms, meteors)
+-- and pay more Stardust and XP per comet. Each run ends at a beacon that
+-- pays a run bonus and launches you back to the hub, so a zone can be
+-- grinded. Zone 1 is your home island.
+Config.ZONES = {
+	{ id = "home", name = "Home Orbit", level = 1, reward = 1, xp = 10 },
+	{
+		id = "nebula", name = "Nebula Reef", level = 5, reward = 3, xp = 20,
+		distance = 330, height = 40, platforms = 9, gap = 9, platformSize = 22,
+		moving = 0, fading = 0, meteors = false,
+		cometSeconds = 2.5, despawnSeconds = 16, beaconXp = 150, beaconSeconds = 90,
+		color = { 200, 120, 255 },
+	},
+	{
+		id = "belt", name = "Asteroid Belt", level = 12, reward = 7, xp = 35,
+		distance = 520, height = 70, platforms = 11, gap = 14, platformSize = 18,
+		moving = 0.35, fading = 0, meteors = false,
+		cometSeconds = 2.2, despawnSeconds = 13, beaconXp = 400, beaconSeconds = 150,
+		color = { 255, 170, 90 },
+	},
+	{
+		id = "pulsar", name = "Pulsar Rift", level = 22, reward = 16, xp = 60,
+		distance = 720, height = 105, platforms = 13, gap = 17, platformSize = 16,
+		moving = 0.3, fading = 0.3, meteors = true,
+		cometSeconds = 2, despawnSeconds = 11, beaconXp = 1000, beaconSeconds = 240,
+		color = { 90, 220, 255 },
+	},
+	{
+		id = "horizon", name = "Event Horizon", level = 35, reward = 40, xp = 100,
+		distance = 930, height = 145, platforms = 15, gap = 20, platformSize = 14,
+		moving = 0.4, fading = 0.4, meteors = true,
+		cometSeconds = 1.8, despawnSeconds = 9, beaconXp = 2500, beaconSeconds = 400,
+		color = { 255, 90, 140 },
+	},
+}
+
 -- Sky songs (pure rules in Songs.luau). Six route markers sit on every
 -- island around ROUTE.center (island-local studs); a song is an ordered walk
 -- through them. Pitches are semitones above D4. Songs grant stamps and marks,

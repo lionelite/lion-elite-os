@@ -14,6 +14,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Format = require(Shared.Format)
+local Levels = require(Shared.Levels)
 
 -- The server creates Remotes when GameService starts. Never hang silently:
 -- if they are late, say so in Output so the cause is findable.
@@ -114,13 +115,20 @@ local function shake(strength: number, seconds: number)
 	shakeUntil = math.max(shakeUntil, os.clock() + seconds)
 end
 local baseFov = 70
+local punchFov, speedFov = 0, 0
 local function fovPunch(amount: number)
 	if not camera then
 		return
 	end
-	camera.FieldOfView = baseFov + amount
-	TweenService:Create(camera, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { FieldOfView = baseFov }):Play()
+	punchFov = math.max(punchFov, amount)
 end
+-- The camera's FOV has one writer: base + speed rush + decaying punch.
+RunService:BindToRenderStep("CometFov", Enum.RenderPriority.Camera.Value + 2, function(dt)
+	punchFov *= math.exp(-dt * 7)
+	if camera then
+		camera.FieldOfView = math.clamp(baseFov + speedFov + punchFov, 40, 110)
+	end
+end)
 RunService:BindToRenderStep("CometShake", Enum.RenderPriority.Camera.Value + 1, function()
 	if os.clock() < shakeUntil and camera then
 		local s = shakeStrength
@@ -315,7 +323,7 @@ end
 -- HUD ------------------------------------------------------------------------
 
 local hud = Instance.new("Frame")
-hud.Size = UDim2.fromOffset(300, 128)
+hud.Size = UDim2.fromOffset(300, 162)
 hud.Position = UDim2.fromOffset(12, 12)
 hud.BackgroundColor3 = THEME.panel
 hud.BackgroundTransparency = 0.1
@@ -338,6 +346,28 @@ novaFill.BackgroundColor3 = Color3.fromRGB(170, 100, 255)
 corner(novaFill, 8)
 novaFill.Parent = novaTrack
 local novaText = label(novaTrack, "", UDim2.new(1, -12, 1, -6), UDim2.fromOffset(6, 3), { TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 2 })
+
+-- Level: badge plus XP bar. Levels make you faster and open the galaxy.
+local levelBadge = label(hud, "Lv 1", UDim2.fromOffset(58, 26), UDim2.fromOffset(12, 128), {
+	TextXAlignment = Enum.TextXAlignment.Center,
+	TextColor3 = Color3.fromRGB(20, 20, 40),
+	BackgroundTransparency = 0,
+	BackgroundColor3 = Color3.fromRGB(120, 230, 255),
+	Font = Enum.Font.FredokaOne,
+})
+corner(levelBadge, 8)
+local xpTrack = Instance.new("Frame")
+xpTrack.Size = UDim2.new(1, -90, 0, 26)
+xpTrack.Position = UDim2.fromOffset(78, 128)
+xpTrack.BackgroundColor3 = THEME.panel2
+corner(xpTrack, 8)
+xpTrack.Parent = hud
+local xpFill = Instance.new("Frame")
+xpFill.Size = UDim2.fromScale(0, 1)
+xpFill.BackgroundColor3 = Color3.fromRGB(120, 230, 255)
+corner(xpFill, 8)
+xpFill.Parent = xpTrack
+local xpText = label(xpTrack, "", UDim2.new(1, -12, 1, -6), UDim2.fromOffset(6, 3), { TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 2 })
 
 local bar = Instance.new("Frame")
 bar.BackgroundTransparency = 1
@@ -781,7 +811,15 @@ local function refreshGoals(silent: boolean?)
 	if goalIndex <= #GOALS then
 		goalText.Text = GOALS[goalIndex].text(lastState)
 	elseif lastState then
-		goalText.Text = if lastState.stardust >= lastState.supernovaCost then "Press SUPERNOVA!" else "Reach Supernova for a permanent boost"
+		if lastState.stardust >= lastState.supernovaCost then
+			goalText.Text = "Press SUPERNOVA!"
+		elseif lastState.openZone then
+			goalText.Text = ("Launch to %s from the hub and reach its beacon"):format(lastState.openZone)
+		elseif lastState.nextZone then
+			goalText.Text = ("Reach Level %d to open %s"):format(lastState.nextZone.level, lastState.nextZone.name)
+		else
+			goalText.Text = "Reach Supernova for a permanent boost"
+		end
 	end
 end
 
@@ -843,6 +881,14 @@ StateEvent.OnClientEvent:Connect(function(state)
 	end
 	songsBtn.Text = if state.chartReady > 0 then ("Songs\n%d to claim!"):format(state.chartReady) else ("Songs\n%d/6"):format(state.stamps)
 	songsBtn.BackgroundColor3 = if state.chartReady > 0 then THEME.accent else Color3.fromRGB(200, 150, 60)
+	levelBadge.Text = "Lv " .. state.level
+	if state.xpToNext then
+		TweenService:Create(xpFill, TweenInfo.new(0.3), { Size = UDim2.fromScale(math.clamp(state.xp / state.xpToNext, 0, 1), 1) }):Play()
+		xpText.Text = ("XP %s / %s"):format(Format.short(state.xp), Format.short(state.xpToNext))
+	else
+		xpFill.Size = UDim2.fromScale(1, 1)
+		xpText.Text = "MAX LEVEL"
+	end
 	refreshGoals(first)
 end)
 
@@ -1094,6 +1140,42 @@ CelebrateEvent.OnClientEvent:Connect(function(info)
 		else
 			toast(("%s played! Marks from practice reset tomorrow."):format(info.name))
 		end
+	elseif info.kind == "levelup" then
+		fanfare(6, 1)
+		fovPunch(14)
+		shake(1.2, 0.5)
+		flash(Color3.fromRGB(120, 230, 255), 0.25, 0.8)
+		if root then
+			burst(root.Position, Color3.fromRGB(120, 230, 255), 120, 50)
+		end
+		local big = label(gui, ("LEVEL %d!"):format(info.level), UDim2.fromScale(0.8, 0.16), UDim2.fromScale(0.1, 0.28), {
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextColor3 = Color3.fromRGB(200, 250, 255),
+			TextStrokeColor3 = Color3.fromRGB(20, 90, 160),
+			TextStrokeTransparency = 0,
+			Font = Enum.Font.FredokaOne,
+			ZIndex = 30,
+		})
+		bounce(big, 0.8)
+		task.delay(2, function()
+			TweenService:Create(big, TweenInfo.new(0.5), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			task.wait(0.55)
+			big:Destroy()
+		end)
+		toast(("Level %d: faster! Speed %d  ·  +%s %s"):format(info.level, math.floor(info.speed + 0.5), Format.short(info.payout), Config.CURRENCY))
+		for _, name in info.unlocked do
+			task.delay(1.5, function()
+				fanfare(8, 0.8)
+				toast(("NEW ZONE OPEN: %s! Find its launch pad at the hub."):format(name))
+			end)
+		end
+	elseif info.kind == "beacon" then
+		fanfare(if info.first then 8 else 5, 0.9)
+		fovPunch(16)
+		if root then
+			burst(root.Position + Vector3.new(0, 3, 0), THEME.accent, if info.first then 160 else 70, 45)
+		end
+		toast(("%s %s! +%s %s, +%d XP"):format(info.zone, if info.first then "cleared for the first time" else "run complete", Format.short(info.stardust), Config.CURRENCY, info.xp))
 	elseif info.kind == "upgrade" then
 		fanfare(3, 1.1)
 		fovPunch(5)
@@ -1122,7 +1204,7 @@ local function setupCharacter(character: Model)
 		if jumpsLeft > 0 and (state == Enum.HumanoidStateType.Freefall or state == Enum.HumanoidStateType.Jumping) and root.AssemblyLinearVelocity.Y < 30 then
 			jumpsLeft -= 1
 			local v = root.AssemblyLinearVelocity
-			root.AssemblyLinearVelocity = Vector3.new(v.X, Config.MOVEMENT.doubleJumpPower, v.Z)
+			root.AssemblyLinearVelocity = Vector3.new(v.X, Levels.doubleJumpPower(Config, if lastState then lastState.level else 1), v.Z)
 			burst(root.Position - Vector3.new(0, 2.5, 0), Color3.fromRGB(180, 220, 255), 14, 14)
 			play("jump", 1.25, 0.5)
 		end
@@ -1150,15 +1232,40 @@ local function setupCharacter(character: Model)
 		rescueConn:Disconnect()
 	end)
 
-	local launchedAt = 0
+	local launchedAt, lockedToastAt, knockedAt = 0, 0, 0
 	humanoid.Touched:Connect(function(hit)
+		if hit.Name == "MeteorBlast" then
+			if os.clock() - knockedAt < 0.8 then
+				return
+			end
+			knockedAt = os.clock()
+			local away = root.Position - (hit :: BasePart).Position
+			away = Vector3.new(away.X, 0, away.Z)
+			away = if away.Magnitude > 0.1 then away.Unit else Vector3.new(1, 0, 0)
+			root.AssemblyLinearVelocity = away * 60 + Vector3.new(0, 45, 0)
+			humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+			shake(2, 0.4)
+			play("land", 0.7, 0.9)
+			return
+		end
 		local target = hit.Name == "LaunchPad" and hit:GetAttribute("LaunchTarget")
 		if typeof(target) ~= "Vector3" or os.clock() - launchedAt < 1.5 then
 			return
 		end
+		local need = hit:GetAttribute("LaunchLevel")
+		local level = if lastState then lastState.level else 1
+		if type(need) == "number" and level < need then
+			if os.clock() - lockedToastAt > 3 then
+				lockedToastAt = os.clock()
+				toast(("Locked: reach Level %d to launch here (you are Level %d)."):format(need, level))
+				play("click", 0.6, 0.6)
+			end
+			return
+		end
 		launchedAt = os.clock()
-		-- Ballistic arc that lands on the target in launchSeconds.
-		local t = Config.MOVEMENT.launchSeconds
+		-- Ballistic arc that lands on the target in this pad's flight time.
+		local seconds = hit:GetAttribute("LaunchSeconds")
+		local t = if type(seconds) == "number" then seconds else Config.MOVEMENT.launchSeconds
 		local from = root.Position
 		local delta = target - from
 		local g = workspace.Gravity
@@ -1265,4 +1372,92 @@ task.delay(4, function()
 	task.wait(4)
 	toast("Visit the glowing post on your island to play a sky song.")
 	request("finishTutorial")
+end)
+
+-- Speed rush -------------------------------------------------------------------
+-- Star streaks rush past you and the view widens, scaled by how fast you are
+-- moving: a faint shimmer at a level-1 run, building as levels make you
+-- faster, and a full warp on launch pads. Client-only; nothing replicates.
+
+local STREAK_COUNT = 70
+local STREAK_COLORS = { Color3.fromRGB(210, 235, 255), Color3.fromRGB(175, 150, 255), Color3.fromRGB(255, 225, 170) }
+local streakFolder = Instance.new("Folder")
+streakFolder.Name = "SpeedStreaks"
+streakFolder.Parent = workspace
+local streakRng = Random.new()
+type Streak = { part: Part, pos: Vector3, live: boolean }
+local streaks: { Streak } = {}
+local streakParts: { BasePart } = {}
+for i = 1, STREAK_COUNT do
+	local p = Instance.new("Part")
+	p.Name = "Streak"
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Material = Enum.Material.Neon
+	p.Color = STREAK_COLORS[i % #STREAK_COLORS + 1]
+	p.Size = Vector3.new(0.12, 0.12, 2)
+	p.Transparency = 1
+	p.Parent = streakFolder
+	streaks[i] = { part = p, pos = Vector3.zero, live = false }
+	streakParts[i] = p
+end
+
+-- A fresh streak somewhere ahead along the direction of travel.
+local function spawnAhead(origin: Vector3, dir: Vector3): Vector3
+	local up = if math.abs(dir.Y) > 0.9 then Vector3.new(1, 0, 0) else Vector3.new(0, 1, 0)
+	local right = dir:Cross(up).Unit
+	local upward = right:Cross(dir).Unit
+	local angle = streakRng:NextNumber(0, math.pi * 2)
+	local radius = streakRng:NextNumber(7, 45)
+	return origin + dir * streakRng:NextNumber(20, 120) + (right * math.cos(angle) + upward * math.sin(angle)) * radius
+end
+
+local streaksVisible = false
+RunService.RenderStepped:Connect(function(dt)
+	local root = characterRoot()
+	local velocity = if root then root.AssemblyLinearVelocity else Vector3.zero
+	local speed = velocity.Magnitude
+	-- 0 standing still … ~0.15 at a level-1 run … 1 on a launch.
+	local intensity = math.clamp((speed - 14) / 70, 0, 1)
+	speedFov += (intensity * 16 - speedFov) * math.min(1, dt * 4)
+
+	if intensity <= 0.01 or not camera then
+		if streaksVisible then
+			streaksVisible = false
+			for _, s in streaks do
+				s.part.Transparency = 1
+				s.live = false
+			end
+		end
+		return
+	end
+	streaksVisible = true
+	local dir = velocity.Unit
+	local origin = camera.CFrame.Position
+	local length = math.clamp(speed * 0.2, 1.5, 30)
+	local cframes = table.create(STREAK_COUNT)
+	for i, s in streaks do
+		if not s.live then
+			s.pos = spawnAhead(origin, dir)
+			s.live = true
+		end
+		-- Streaks flow back past you faster than you move, which sells speed.
+		s.pos -= dir * speed * 1.6 * dt
+		local rel = s.pos - origin
+		local along = rel:Dot(dir)
+		if along < -8 or rel.Magnitude > 160 then
+			s.pos = spawnAhead(origin, dir)
+			rel = s.pos - origin
+			along = rel:Dot(dir)
+		end
+		-- Brighter as they pass close by.
+		local near = 1 - math.clamp(rel.Magnitude / 120, 0, 1)
+		s.part.Transparency = 1 - math.clamp((0.15 + 0.7 * intensity) * (0.35 + 0.65 * near), 0, 0.9)
+		s.part.Size = Vector3.new(0.12, 0.12, length * (0.6 + 0.4 * near))
+		cframes[i] = CFrame.lookAt(s.pos, s.pos + dir)
+	end
+	workspace:BulkMoveTo(streakParts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
 end)

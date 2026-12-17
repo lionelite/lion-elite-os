@@ -12,6 +12,7 @@ local specs = {
 	"./balance.spec",
 	"./config.spec",
 	"./songs.spec",
+	"./levels.spec",
 }
 
 for _, path in specs do

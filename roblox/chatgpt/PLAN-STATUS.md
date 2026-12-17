@@ -55,3 +55,12 @@ built. Item numbers are the plan's.
 Nothing here has been played by a person. A cloud smoke test runs the
 modules, world build, song rings, lines and whale in a real Roblox server,
 which has no players.
+
+## Version 15 (2026-12-17): levels and the galaxy (owner direction, not from the plan)
+
+- Built: XP and levels 1 to 50 (speed and double jump scale with level), four
+  level-gated zones with escalating hazards (sliding and fading platforms, meteors),
+  zone comets with higher payouts, repeatable beacons, and the speed-rush streaks
+  and FOV. Pacing is pinned by `tests/levels.spec.luau`, and engine geometry by the
+  smoke test's "galaxy zones build and can be crossed" check.
+- The ChatGPT brief now asks for the detailed design of this direction.

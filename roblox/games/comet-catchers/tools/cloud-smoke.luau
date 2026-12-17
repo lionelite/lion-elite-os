@@ -35,7 +35,7 @@ check("shared modules load", function()
 	Config = require(Shared:WaitForChild("Config"))
 	StoreIds = require(Shared:WaitForChild("StoreIds"))
 	Capsules = require(Shared:WaitForChild("Capsules"))
-	for _, name in { "Economy", "Receipts", "SessionLock", "Format", "Songs" } do
+	for _, name in { "Economy", "Receipts", "SessionLock", "Format", "Songs", "Levels" } do
 		require(Shared:WaitForChild(name))
 	end
 end)
@@ -83,6 +83,60 @@ check("sky songs render (route, lines, whale)", function()
 	WorldService.showRoute(plot, nil, 1)
 	WorldService.showWhale(plot, 0)
 	assert(#plot.route.lines:GetChildren() == 0, "lines not cleared")
+end)
+
+check("galaxy zones build and can be crossed", function()
+	local WorldService = require(Server:WaitForChild("WorldService"))
+	local Levels = require(Shared:WaitForChild("Levels"))
+	local zones = WorldService.getZones()
+	local expected = 0
+	for _, def in Config.ZONES do
+		if def.platforms then
+			expected += 1
+		end
+	end
+	assert(#zones == expected, ("%d zones built, %d configured"):format(#zones, expected))
+	-- Hub pads: one per zone, each locked at that zone's level.
+	local padLevels = {}
+	for _, d in workspace.World:GetDescendants() do
+		if d.Name == "LaunchPad" and d:GetAttribute("LaunchLevel") then
+			padLevels[d:GetAttribute("LaunchLevel")] = true
+		end
+	end
+	for _, zone in zones do
+		local def = zone.def
+		assert(#zone.platforms == def.platforms, def.id .. ": platform count")
+		assert(padLevels[def.level], def.id .. ": no hub pad locked at level " .. def.level)
+		assert(zone.beacon:GetAttribute("Beacon") == def.id, def.id .. ": beacon not tagged")
+		-- Every hop is within reach at the gate level (run-up jump + double jump).
+		local reach = Levels.walkSpeed(Config, def.level) * (2 * 53 + 2 * Levels.doubleJumpPower(Config, def.level)) / workspace.Gravity
+		for i = 2, #zone.platforms do
+			local a, b = zone.platforms[i - 1], zone.platforms[i]
+			local centre = Vector3.new(b.Position.X - a.Position.X, 0, b.Position.Z - a.Position.Z).Magnitude
+			local edge = centre - (a.Size.X + b.Size.X) / 2 + 9 -- + worst-case slide of a moving platform
+			assert(edge < reach * 0.75, ("%s hop %d: %.0f studs vs reach %.0f"):format(def.id, i, edge, reach))
+		end
+		assert(WorldService.inZone(zone, zone.platforms[3].Position + Vector3.new(0, 4, 0)), def.id .. ": run not inside its own zone")
+		assert(not WorldService.inZone(zone, Vector3.new(0, 4, 0)), def.id .. ": hub counted as inside the zone")
+	end
+	-- Engine-side: a zone comet and a meteor spawn without errors.
+	local caught = false
+	WorldService.dropZoneComet(zones[1], function()
+		return true
+	end, function()
+		caught = true
+	end, true)
+	if zones[#zones].def.meteors then
+		WorldService.dropMeteor(zones[#zones])
+	end
+	task.wait(2)
+	local comets = 0
+	for _, c in zones[1].model:GetChildren() do
+		if c.Name == "Comet" then
+			comets += 1
+		end
+	end
+	assert(comets == 1 and not caught, "zone comet did not land")
 end)
 
 local function checkItem(kind: string, key: string, id: number?, price: number, infoType: Enum.InfoType)

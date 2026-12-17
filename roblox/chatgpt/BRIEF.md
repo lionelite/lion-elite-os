@@ -11,20 +11,41 @@ by the studio **Skyloom Games**. A separate engineer (Claude) writes all the
 code, uploads builds and runs the store. Your job is design: decide what to
 build next and describe it precisely enough to implement without guessing.
 
-## Where the game is today (updated 2026-12-17)
+## Where the game is today (updated 2026-12-17, version 15)
 
 - Roblox experience: universe 10789200285, start place 92022060609795, owner
-  skyloomgames. Version 8 is published but **private**: only the owner can play.
+  skyloomgames. Version 15 is published but **private**: only the owner can play.
 - Code: Luau, built with Rojo from a Git repo. Saves use session locking;
   purchases are processed idempotently. Prices are read live from Roblox.
-- **Honest state:** version 8 added a first game-feel pass: walk speed 24,
-  double jump, launch pads between hub and islands, a Home button, comets every
-  4 s with landing markers, golden comets (5x) and catch combos (up to +100%),
-  catch bursts/sounds/floating numbers/camera punch, a hatch reveal with
-  build-up, rays and flash, a Supernova celebration, a night sky with stars,
-  bloom and glowing islands, a beam to the nearest comet, and a goal tracker
-  for the first session. Still missing: real art (all parts are basic shapes),
-  music, and any playtest by a real player.
+- **Built so far:** walk speed, double jump, launch pads, comets every 4 s
+  with landing markers, golden comets (5x), catch combos, catch/hatch/
+  Supernova effects, a night sky, a goal tracker, sky songs (run through six
+  note rings on your island to earn stamps that light up a star whale), a Star
+  Chart and a Starling Index.
+- **New in version 15: levels and the galaxy.**
+  - Comets, zone runs and sky songs give **XP**. Levels 1 to 50; XP to the next
+    level = 20 x level^2.2. Each level adds +0.6 walk speed (24 at level 1, capped
+    at 52) and a stronger double jump, and pays 30 s of income.
+  - Four **zones** sit further out from the hub, each opened by level: Nebula
+    Reef (Lv 5), Asteroid Belt (Lv 12), Pulsar Rift (Lv 22), Event Horizon
+    (Lv 35). Each is a run of floating platforms reached from its own hub launch
+    pad, locked until your level is high enough. Higher zones are further out
+    and higher up, with wider gaps and smaller platforms. The Asteroid Belt adds
+    sliding platforms, and the Pulsar Rift and Event Horizon add fading platforms
+    and meteor strikes that knock you back. Falling sends you home.
+  - Zone comets pay 3x / 7x / 16x / 40x Stardust and 2x to 10x XP. A **beacon** at
+    the end of each run pays a run bonus (double the first time, 30 s cooldown)
+    and launches you back to the hub, so zones can be grinded.
+  - Simulated pacing for a player who always grinds their best zone: Nebula
+    Reef at ~6 min, Asteroid Belt ~34 min, Pulsar Rift ~2 h, Event Horizon
+    ~4.6 h, level 50 ~8 h.
+  - **Speed rush:** star streaks fly past and the field of view widens with
+    speed, faint at a level-1 run and a full warp on launch pads.
+- **Honest gaps:** every object is a basic Roblox part (no meshes or art yet).
+  The home islands have little to do beyond comets and the song rings. Zones
+  are plain platforms with neon trim. There's no music asset yet (one is
+  composed but not uploaded), and no real players have tested it beyond the
+  owner's own run.
 
 ### Core loop (built)
 1. Comets fall onto the player's plot every 4 s. Run into one to catch it;
@@ -74,27 +95,38 @@ Stardust Crate 349, Stardust Vault 899, Stardust Galaxy 1799.
 
 ## What I want from you now
 
-Write the **build-out plan** that turns this from a prototype into a game
-people stay in. Cover, in this order:
+The owner's direction: **a grindable game with levels, where you get faster as
+you level and the galaxy expands and gets harder the further you go.** Version
+15 has the skeleton of that (above). Design the version that makes it great.
+Cover, in this order:
 
-1. **First 3 minutes:** second-by-second, what the player sees, does and
-   earns, and what pulls them to minute 10.
-2. **World and art direction:** the hub, the player's plot, 3 to 5 zones that
-   unlock with progress. Give each one a palette, landmarks, lighting, sounds
-   and particle effects. Everything must be buildable from Roblox parts,
-   meshes and effects we make ourselves.
-3. **Game feel:** the catch, hatch and Supernova moments. Describe the camera,
-   effects, sounds and UI pop for each.
-4. **New systems,** ranked by impact on retention and revenue, with
-   numbers: cost, rewards, timers. Consider daily rewards, quests, an index
-   or collection book, zone gates, a season pass, events, trading,
-   leaderboards and friend boosts.
-5. **UI:** every screen and button, with layout and what it shows.
-6. **Live ops:** what changes weekly for the first 8 weeks.
+1. **Core premise in one paragraph:** who the player is, why they are running
+   outward through the galaxy, and what "winning" a session feels like.
+2. **The first 3 minutes:** second by second, from spawning to the first level-up
+   and the first sight of a locked zone. What pulls them to level 5 and the Nebula
+   Reef in about 6 minutes?
+3. **Home islands:** they feel empty. What should a player *do* on their own
+   island between runs (things to build, upgrade, display or collect), tied to
+   levels and Stardust?
+4. **Each zone (Nebula Reef, Asteroid Belt, Pulsar Rift, Event Horizon, plus
+   any you add):** theme, palette, landmarks, lighting, sounds and particles; its
+   hazards and how they escalate; what is unique to collect there; and its
+   beacon reward. Everything must be buildable from Roblox parts, meshes and
+   effects we make ourselves.
+5. **Progression review:** is 20 x level^2.2 XP with these zone gates the right
+   grind? Propose changes with numbers, and say what keeps level 20 to 50
+   interesting (new abilities by level, cosmetics, titles, prestige).
+6. **Speed and movement:** abilities unlocked by level (dash, glide, wall-run,
+   grapple…) with exact numbers. What makes going fast feel good, and safe for
+   ages 6 to 15?
+7. **Retention systems,** ranked by impact, with numbers: daily quests, zone
+   challenges/time trials, leaderboards per zone, events, a season pass.
+8. **Monetization that fits levels and zones** without pay-to-win against other
+   players. Propose new items; never change the price of a live one.
 
 Format: for each item, give a short name, a description, exact numbers, and an
-**acceptance test**, one sentence that says how we know it works. Mark each
-item **Now** (next build), **Next** or **Later**. Keep it practical: Claude
-will implement your **Now** list directly.
+**acceptance test**, one sentence that says how we know it works. Mark each item
+**Now** (next build), **Next** or **Later**, and keep **Now** to what one build
+can deliver. Claude will implement your **Now** list directly.
 
 ---------------------------------------------------------------- copy to here
