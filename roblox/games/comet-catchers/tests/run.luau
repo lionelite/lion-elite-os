@@ -11,6 +11,7 @@ local specs = {
 	"./sessionlock.spec",
 	"./balance.spec",
 	"./config.spec",
+	"./songs.spec",
 }
 
 for _, path in specs do

@@ -22,6 +22,7 @@ local ToastEvent = remotes:WaitForChild("Toast") :: RemoteEvent
 local RevealEvent = remotes:WaitForChild("Reveal") :: RemoteEvent
 local PopEvent = remotes:WaitForChild("Pop") :: RemoteEvent
 local CelebrateEvent = remotes:WaitForChild("Celebrate") :: RemoteEvent
+local NoteEvent = remotes:WaitForChild("Note") :: RemoteEvent
 
 local player = Players.LocalPlayer
 local gui = Instance.new("ScreenGui")
@@ -50,6 +51,9 @@ local ERRORS = {
 	AD_COOLDOWN = "Your next free boost is recharging.",
 	AD_NOT_SHOWN = "No ad right now. Try again later.",
 	SLOW_DOWN = "Slow down a little!",
+	SONG_LOCKED = "That song is still locked.",
+	NOT_ENOUGH_MARKS = "Earn more marks by playing sky songs.",
+
 }
 
 -- Sound -----------------------------------------------------------------------
@@ -88,6 +92,12 @@ local function fanfare(steps: number, base: number)
 			task.wait(0.07)
 		end
 	end)
+end
+
+-- A musical note: semitones above D4, on the same built-in tone.
+local NOTE_BASE = 0.8
+local function note(semitones: number, volume: number?)
+	play("catch", NOTE_BASE * 2 ^ (semitones / 12), volume or 0.7)
 end
 
 -- Camera juice: a short shake and an FOV punch. Small by default.
@@ -327,7 +337,7 @@ local bar = Instance.new("Frame")
 bar.BackgroundTransparency = 1
 bar.AnchorPoint = Vector2.new(0.5, 1)
 bar.Position = UDim2.new(0.5, 0, 1, -12)
-bar.Size = UDim2.fromOffset(620, 54)
+bar.Size = UDim2.fromOffset(720, 54)
 bar.Parent = gui
 
 -- Phones: shrink the bar so it never reaches the thumbstick (bottom-left) or
@@ -336,7 +346,7 @@ local barScale = Instance.new("UIScale")
 barScale.Parent = bar
 local function fitBar()
 	local width = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 1280
-	barScale.Scale = math.min(1, width * 0.55 / 620)
+	barScale.Scale = math.min(1, width * 0.55 / 720)
 end
 fitBar()
 if workspace.CurrentCamera then
@@ -353,6 +363,7 @@ local capsulesBtn = button(bar, "Capsules", UDim2.fromOffset(110, 54), UDim2.new
 local storeBtn = button(bar, "Store", UDim2.fromOffset(90, 54), UDim2.new(), Color3.fromRGB(60, 140, 90))
 local novaBtn = button(bar, "Supernova", UDim2.fromOffset(130, 54), UDim2.new(), Color3.fromRGB(150, 80, 200))
 local dailyBtn = button(bar, "Daily", UDim2.fromOffset(90, 54), UDim2.new())
+local songsBtn = button(bar, "Songs", UDim2.fromOffset(92, 54), UDim2.new(), Color3.fromRGB(200, 150, 60))
 
 -- Prices --------------------------------------------------------------------
 -- Robux prices are read live from Roblox, so regional (managed) pricing and
@@ -394,6 +405,13 @@ local function renderCapsules()
 	clear(capsuleList)
 	local productIds: { [string]: number } = {}
 	local okCatalog, catalog = request("getCatalog")
+	if okCatalog and catalog.paidRandomRestricted then
+		-- Every capsule is a paid random item (Stardust can be bought), so none
+		-- can be opened here. Point at the guaranteed route instead.
+		label(capsuleList, "Capsules aren't available in your region. Play sky songs to earn marks and claim Starlings from the Star Chart (Songs button).",
+			UDim2.new(1, 0, 0, 60), UDim2.new(), { TextColor3 = THEME.text, TextWrapped = true })
+		return
+	end
 	if okCatalog then
 		for _, product in catalog.products do
 			productIds[product.key] = product.id
@@ -495,12 +513,112 @@ local function renderStore()
 	end
 end
 
+-- Songs, Star Chart and Starling Index ---------------------------------------
+
+local songsPanel = panel("Sky Songs", UDim2.fromScale(0.6, 0.8))
+local songsList = list(songsPanel)
+
+local function renderSongs()
+	clear(songsList)
+	local ok, sky = request("getSky")
+	if not ok then
+		return
+	end
+	local order = 0
+	local function heading(text: string)
+		order += 1
+		label(songsList, text, UDim2.new(1, 0, 0, 26), UDim2.new(), { TextColor3 = THEME.accent, LayoutOrder = order })
+	end
+	local function card(height: number): Frame
+		order += 1
+		local c = Instance.new("Frame")
+		c.LayoutOrder = order
+		c.Size = UDim2.new(1, 0, 0, height)
+		c.BackgroundColor3 = THEME.panel2
+		corner(c)
+		c.Parent = songsList
+		return c
+	end
+
+	heading(("Songs  ·  %d/6 stamps  ·  %d marks"):format(sky.stamps, sky.marks))
+	for _, song in sky.songs do
+		local c = card(54)
+		local status = if not song.unlocked then "Locked: " .. song.hint
+			elseif song.cleared > 0 then ("Stamped ✓  played %d×"):format(song.cleared)
+			else ("New  ·  %d notes  ·  %s"):format(song.notes, song.hint)
+		label(c, song.name, UDim2.new(1, -140, 0, 24), UDim2.fromOffset(10, 4))
+		label(c, status, UDim2.new(1, -140, 0, 18), UDim2.fromOffset(10, 30), { TextColor3 = THEME.muted })
+		local b = button(c, if song.unlocked then "Play" else "Locked", UDim2.fromOffset(110, 40), UDim2.new(1, -120, 0, 7), if song.unlocked then THEME.good else THEME.panel)
+		b.Activated:Connect(function()
+			if song.unlocked and request("startSong", song.id) then
+				songsPanel.Visible = false
+				toast(("Walk into the bright ring to play %s!"):format(song.name))
+			end
+		end)
+	end
+
+	heading("Star Chart  ·  free, guaranteed Starlings")
+	label(songsList, "Earn a mark for each new song, and for your first replay of Ripple and Spark each day.",
+		UDim2.new(1, 0, 0, 34), UDim2.new(), { TextColor3 = THEME.muted, TextWrapped = true, LayoutOrder = order + 1 })
+	order += 1
+	for _, row in sky.chart do
+		local c = card(46)
+		label(c, ("%s  (%s)"):format(row.name, row.rarity), UDim2.new(1, -140, 0, 22), UDim2.fromOffset(10, 4))
+		label(c, ("%d marks"):format(row.marks), UDim2.new(1, -140, 0, 16), UDim2.fromOffset(10, 26), { TextColor3 = THEME.muted })
+		local text = if row.claimed then "Claimed" elseif row.claimable then "Claim" else ("%d/%d"):format(sky.marks, row.marks)
+		local b = button(c, text, UDim2.fromOffset(110, 36), UDim2.new(1, -120, 0, 5), if row.claimable then THEME.accent else THEME.panel)
+		b.Activated:Connect(function()
+			if row.claimable and request("claimChart", row.species) then
+				renderSongs()
+			end
+		end)
+	end
+
+	heading("Starling Index")
+	for _, entry in sky.index do
+		local c = card(40)
+		local dot = Instance.new("Frame")
+		dot.Size = UDim2.fromOffset(24, 24)
+		dot.Position = UDim2.fromOffset(10, 8)
+		dot.BackgroundColor3 = if entry.seen then Color3.fromRGB(entry.color[1], entry.color[2], entry.color[3]) else Color3.fromRGB(60, 60, 80)
+		corner(dot, 999)
+		dot.Parent = c
+		local detail = if entry.seen then ("%s · +%s/s · owned %d"):format(entry.rarity, Format.short(entry.income), entry.owned) else entry.rarity .. " · not found yet"
+		label(c, entry.name .. "   " .. detail, UDim2.new(1, -50, 0, 22), UDim2.fromOffset(44, 9))
+	end
+end
+
+-- Song HUD: which song, which note, and a way out.
+local songHud = Instance.new("Frame")
+songHud.AnchorPoint = Vector2.new(0.5, 0)
+songHud.Position = UDim2.new(0.5, 0, 0, 70)
+songHud.Size = UDim2.fromOffset(300, 46)
+songHud.BackgroundColor3 = THEME.panel
+songHud.BackgroundTransparency = 0.1
+songHud.Visible = false
+corner(songHud, 12)
+songHud.Parent = gui
+local songText = label(songHud, "", UDim2.new(1, -110, 1, -8), UDim2.fromOffset(12, 4), { TextColor3 = THEME.accent })
+local leaveBtn = button(songHud, "Leave", UDim2.fromOffset(86, 34), UDim2.new(1, -94, 0, 6), Color3.fromRGB(150, 70, 90))
+leaveBtn.Activated:Connect(function()
+	request("leaveSong")
+end)
+
 -- Buttons --------------------------------------------------------------------
 
 upgradeBtn.Activated:Connect(function()
 	request("buyUpgrade")
 end)
+songsBtn.Activated:Connect(function()
+	capsulePanel.Visible = false
+	storePanel.Visible = false
+	songsPanel.Visible = not songsPanel.Visible
+	if songsPanel.Visible then
+		renderSongs()
+	end
+end)
 capsulesBtn.Activated:Connect(function()
+	songsPanel.Visible = false
 	storePanel.Visible = false
 	capsulePanel.Visible = not capsulePanel.Visible
 	if capsulePanel.Visible then
@@ -508,6 +626,7 @@ capsulesBtn.Activated:Connect(function()
 	end
 end)
 storeBtn.Activated:Connect(function()
+	songsPanel.Visible = false
 	capsulePanel.Visible = false
 	storePanel.Visible = not storePanel.Visible
 	if storePanel.Visible then
@@ -613,12 +732,18 @@ local GOALS: { Goal } = {
 	{ text = function()
 		return "Open a Dusk Capsule (Capsules)"
 	end, done = function(st)
-		return opened > 0 or (st and st.inventory > 2)
+		-- Skipped where capsules are restricted.
+		return opened > 0 or (st and (st.inventory > 2 or st.paidRandomRestricted))
 	end },
 	{ text = function()
 		return "Upgrade your Observatory"
 	end, done = function(st)
 		return st and st.observatory > 0
+	end },
+	{ text = function()
+		return "Play a sky song at the glowing post"
+	end, done = function(st)
+		return st and st.stamps > 0
 	end },
 	{ text = function()
 		return ("Hit a 5x combo  (best %d)"):format(bestCombo)
@@ -704,6 +829,14 @@ StateEvent.OnClientEvent:Connect(function(state)
 	end
 	dailyBtn.Text = if state.dailyReady then "Daily!" else ("Streak %d"):format(state.dailyStreak)
 	dailyBtn.BackgroundColor3 = if state.dailyReady then THEME.accent else THEME.panel2
+	if state.song then
+		songHud.Visible = true
+		songText.Text = ("♪ %s   %d/%d"):format(state.song.name, state.song.index - 1, state.song.total)
+	else
+		songHud.Visible = false
+	end
+	songsBtn.Text = if state.chartReady > 0 then ("Songs\n%d to claim!"):format(state.chartReady) else ("Songs\n%d/6"):format(state.stamps)
+	songsBtn.BackgroundColor3 = if state.chartReady > 0 then THEME.accent else Color3.fromRGB(200, 150, 60)
 	refreshGoals(first)
 end)
 
@@ -723,7 +856,10 @@ local RARITY_TIER = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 
 local revealQueue = {}
 local revealing = false
 
+-- Comfort: flashes are tinted and capped well below full screen brightness
+-- (never a full-screen white flash; the audience includes young children).
 local function flash(color: Color3, alpha: number, seconds: number)
+	alpha = math.min(alpha, 0.35)
 	local f = Instance.new("Frame")
 	f.Size = UDim2.fromScale(1, 1)
 	f.BackgroundColor3 = color
@@ -893,11 +1029,22 @@ PopEvent.OnClientEvent:Connect(function(info)
 	refreshGoals()
 end)
 
+-- Sky song notes: the tone, a burst on the ring, a pop.
+NoteEvent.OnClientEvent:Connect(function(info)
+	note(info.semitones)
+	local plotModel = lastState and lastState.plot and workspace:FindFirstChild("World") and (workspace :: any).World:FindFirstChild("Plot" .. lastState.plot)
+	local ring = plotModel and plotModel:FindFirstChild("Marker_" .. info.letter)
+	if ring then
+		burst((ring :: BasePart).Position + Vector3.new(0, 1, 0), (ring :: BasePart).Color, 24, 18)
+	end
+	fovPunch(2)
+end)
+
 -- Supernova and upgrades.
 CelebrateEvent.OnClientEvent:Connect(function(info)
 	local root = characterRoot()
 	if info.kind == "supernova" then
-		flash(Color3.new(1, 1, 1), 0.95, 1.4)
+		flash(Color3.fromRGB(200, 140, 255), 0.35, 1.2)
 		shake(3, 1.2)
 		fovPunch(25)
 		fanfare(8, 0.7)
@@ -919,6 +1066,28 @@ CelebrateEvent.OnClientEvent:Connect(function(info)
 			task.wait(0.55)
 			big:Destroy()
 		end)
+	elseif info.kind == "song" then
+		-- Play the song back, then the reward.
+		task.spawn(function()
+			task.wait(0.3)
+			for _, semis in info.route do
+				note(semis, 0.6)
+				task.wait(0.22)
+			end
+			note(info.route[#info.route] + 12, 0.5)
+		end)
+		flash(THEME.accent, 0.2, 0.6)
+		if root then
+			burst(root.Position + Vector3.new(0, 3, 0), THEME.accent, 60, 30)
+		end
+		if info.firstClear then
+			toast(("New stamp: %s! (%d/6)  +1 mark"):format(info.name, info.stamps))
+			toast("A new part of the sky whale lights up above your island.")
+		elseif info.marksGained > 0 then
+			toast(("%s again: +1 practice mark (%d marks)"):format(info.name, info.marks))
+		else
+			toast(("%s played! Marks from practice reset tomorrow."):format(info.name))
+		end
 	elseif info.kind == "upgrade" then
 		fanfare(3, 1.1)
 		fovPunch(5)
@@ -1035,7 +1204,9 @@ task.spawn(function()
 		local root = characterRoot()
 		local plotModel = lastState and lastState.plot and workspace:FindFirstChild("World") and (workspace :: any).World:FindFirstChild("Plot" .. lastState.plot)
 		local nearest: BasePart? = nil
-		if root and plotModel then
+		if root and plotModel and lastState.song and lastState.song.target then
+			nearest = plotModel:FindFirstChild("Marker_" .. lastState.song.target) :: BasePart?
+		elseif root and plotModel then
 			local best = math.huge
 			for _, child in plotModel:GetChildren() do
 				if child.Name == "Comet" and child:IsA("BasePart") then
@@ -1066,5 +1237,7 @@ task.delay(4, function()
 	toast("Run into falling comets for Stardust! Chain catches for a combo.")
 	task.wait(4)
 	toast("Double jump in mid-air. Glowing pads launch you between islands.")
+	task.wait(4)
+	toast("Visit the glowing post on your island to play a sky song.")
 	request("finishTutorial")
 end)

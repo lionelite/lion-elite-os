@@ -18,6 +18,7 @@ export type Profile = {
 	passGrants: { [string]: boolean }, -- one-time pass items already handed out
 	lastShowerAt: number,
 	ftue: { [string]: boolean }, -- onboarding steps already reached (logged once)
+	sky: any, -- sky songs, marks, chart claims and index (rules in Songs.luau)
 }
 
 export type Perks = {
@@ -46,6 +47,13 @@ function Economy.newProfile(config: any, now: number): Profile
 		passGrants = {},
 		lastShowerAt = 0,
 		ftue = {},
+		sky = {
+			cleared = {},
+			marks = 0,
+			practice = { day = -1, ripple = false, spark = false },
+			chart = { glimmer = true },
+			index = { glimmer = true },
+		},
 	}
 end
 
@@ -65,6 +73,10 @@ function Economy.normalize(config: any, raw: any, now: number): Profile
 		if raw.boosts[key] == nil then
 			raw.boosts[key] = value
 		end
+	end
+	-- Starling Index backfill: every species already owned counts as seen.
+	for _, species in raw.starlings do
+		raw.sky.index[species] = true
 	end
 	raw.version = config.DATA_VERSION
 	return raw
@@ -228,6 +240,9 @@ function Economy.addStarling(config: any, profile: Profile, species: string): bo
 		return false
 	end
 	table.insert(profile.starlings, species)
+	if profile.sky then
+		profile.sky.index[species] = true
+	end
 	return true
 end
 

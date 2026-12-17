@@ -68,6 +68,55 @@ Config.MOVEMENT = {
 	launchSeconds = 2.2, -- flight time hub ⇄ island on a launch pad
 }
 
+-- Sky songs (pure rules in Songs.luau). Six route markers sit on every
+-- island around ROUTE.center (island-local studs); a song is an ordered walk
+-- through them. Pitches are semitones above D4. Songs grant stamps and marks,
+-- never Stardust.
+Config.ROUTE = {
+	center = { 10, -12 }, -- x, z on the island, clear of pedestals and spawn
+	markers = {
+		A = { -9, 6, 0 }, -- x, z, semitones (D4)
+		B = { 0, 10, 3 }, -- F4
+		C = { 9, 6, 5 }, -- G4
+		D = { 9, -6, 7 }, -- A4
+		E = { 0, -10, 10 }, -- C5
+		F = { -9, -6, 12 }, -- D5
+	},
+	ringRadius = 3,
+}
+
+Config.SONGS = {
+	order = { "ripple", "spark", "bell", "mast", "wake", "crossing" },
+	list = {
+		ripple = { name = "Ripple", route = { "A", "B", "C" }, hint = "gentle turns" },
+		spark = { name = "Spark", route = { "A", "E", "C" }, hint = "zigzags" },
+		bell = { name = "Bell", route = { "A", "B", "D", "E" }, requires = { any = { "ripple", "spark" } }, hint = "clear Ripple or Spark" },
+		mast = { name = "Mast", route = { "F", "A", "B", "C", "D" }, requires = { all = { "bell" } }, hint = "clear Bell" },
+		wake = { name = "Wake", route = { "F", "E", "D", "C", "B", "A" }, requires = { all = { "mast", "ripple", "spark" } }, hint = "clear Mast, Ripple and Spark" },
+		crossing = { name = "Crossing", route = { "A", "D", "B", "E", "C", "F", "B", "A" }, requires = { all = { "wake" } }, hint = "clear Wake" },
+	},
+}
+
+-- Guaranteed Star Chart: one free copy of each Starling at these mark totals.
+-- Marks come only from first clears and daily practice, never from Robux,
+-- Stardust, boosts or ads. Everyone starts with the first row claimed.
+Config.CHART = {
+	{ species = "glimmer", marks = 1 },
+	{ species = "driftwing", marks = 3 },
+	{ species = "nebulynx", marks = 6 },
+	{ species = "auroraptor", marks = 15 },
+	{ species = "quasarkoi", marks = 35 },
+	{ species = "celestoad", marks = 60 },
+}
+
+-- The sky whale drawn above each island: 12 points on a 10 x 8 grid, two lit
+-- per stamp; all six stamps complete it. The last point is the eye.
+Config.WHALE = {
+	points = { { 0, 4 }, { 2, 7 }, { 6, 8 }, { 8, 6 }, { 10, 8 }, { 9, 4 }, { 10, 1 }, { 8, 3 }, { 5, 0 }, { 2, 1 }, { 0, 4 }, { 2, 5 } },
+	height = 32,
+	scale = 4, -- studs per grid unit
+}
+
 -- Music: original tracks composed for the game (music/compose.py). `theme`
 -- is the Roblox audio asset id after upload; 0 means no music yet. Quiet by
 -- design: the game is meant to be a calm place to unwind.

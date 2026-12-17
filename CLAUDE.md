@@ -637,7 +637,7 @@ Standalone modules that share the repo but not the architecture above:
   **First game: `roblox/games/comet-catchers`** (2026-12-01), an original
   Simulation/Tycoon collector on the blueprint's structure, store priced from it
   (pinned by `tests/config.spec`). Rojo project; pure logic in `src/shared/`
-  (no Roblox APIs) so **Lune** runs the same files headlessly: 43 tests including
+  (no Roblox APIs) so **Lune** runs the same files headlessly: 51 tests including
   a greedy-player pacing simulation that pins first Supernova at 8–40 min. A
   25k/3x Supernova curve let the second arrive in minutes because Starlings
   survive rebirth; `tools/sweep.luau` chose 600k/20x. Server invariants are also
@@ -671,7 +671,7 @@ Standalone modules that share the repo but not the architecture above:
   publish) in the `roblox-publish` environment, and smoke-tests the saved version
   before publishing it. **Never run against Roblox yet:** it needs the owner's
   user-owned API key (group keys cannot publish), universe and place ids; tests
-  use a fake Roblox. **First live run (2026-12-17):** universe 10789200285 / place 92022060609795 (owner skyloomgames); 19 store items created, version 7 saved and smoke-tested OK. Version 8 (game-feel pass: 24 walk speed, double jump, launch pads, 4 s comets with golden comets and combos, catch/hatch/Supernova effects, night-sky lighting, guide beam, first-session goals) smoke-tested and published the same day. Uploads failed with a misleading "Server is busy" (both the assets and legacy versions endpoints, even for an empty place) until **Team Create was turned off** (Studio: File → Experience Settings → Basic Info → Team Create). Keep it off. GitHub secrets/variables could not be set from the sandbox (proxy refuses Actions paths), so the owner must add them by hand. **Video teardowns** (2026-12-15): `roblox/video-teardown/PROMPT.md`
+  use a fake Roblox. **First live run (2026-12-17):** universe 10789200285 / place 92022060609795 (owner skyloomgames); 19 store items created, version 7 saved and smoke-tested OK. Version 8 (game-feel pass: 24 walk speed, double jump, launch pads, 4 s comets with golden comets and combos, catch/hatch/Supernova effects, night-sky lighting, guide beam, first-session goals) smoke-tested and published the same day. Version 10 adds sky songs, the Star Chart, the Starling Index and paid-random restriction of Stardust capsules from the owner's ChatGPT plan; status in `roblox/chatgpt/PLAN-STATUS.md`. Uploads failed with a misleading "Server is busy" (both the assets and legacy versions endpoints, even for an empty place) until **Team Create was turned off** (Studio: File → Experience Settings → Basic Info → Team Create). Keep it off. GitHub secrets/variables could not be set from the sandbox (proxy refuses Actions paths), so the owner must add them by hand. **Video teardowns** (2026-12-15): `roblox/video-teardown/PROMPT.md`
   is a prompt the owner pastes into ChatGPT with a gameplay video; it returns a
   timestamped teardown plus an original concept as JSON, and
   `npm run roblox:video -- reply.json` (`roblox/src/video-teardown.js`) checks it.

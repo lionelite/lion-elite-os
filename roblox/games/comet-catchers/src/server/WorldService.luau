@@ -28,9 +28,19 @@ export type Plot = {
 	sign: TextLabel,
 	levelLabel: TextLabel,
 	owner: Player?,
+	route: { post: BasePart, prompt: ProximityPrompt, label: TextLabel, markers: { [string]: BasePart }, lines: Folder },
+	whale: { BasePart },
+	whaleLines: Folder,
 }
 
 local plots: { Plot } = {}
+local markerHandler: (Player, Plot, string) -> () = function(_player, _plot, _letter) end
+local postHandler: (Player, Plot) -> () = function(_player, _plot) end
+
+function WorldService.setRouteHandlers(onMarker: (Player, Plot, string) -> (), onPost: (Player, Plot) -> ())
+	markerHandler = onMarker
+	postHandler = onPost
+end
 local worldFolder: Folder
 
 local function part(props: { [string]: any }): Part
@@ -366,12 +376,94 @@ local function buildPlot(index: number): Plot
 			})
 		end
 	end
+
+	-- Sky song route: a post and six note rings around ROUTE.center.
+	local rc = Config.ROUTE.center
+	local routeCenter = facing * CFrame.new(rc[1], ISLAND_SIZE.Y / 2, rc[2])
+	local post = part({
+		Name = "SongPost",
+		Size = Vector3.new(1.6, 7, 1.6),
+		CFrame = routeCenter * CFrame.new(0, 3.5, 0),
+		Material = Enum.Material.Neon,
+		Color = Color3.fromRGB(255, 215, 120),
+		Parent = model,
+	})
+	light(post, Color3.fromRGB(255, 215, 120), 14, 1.5)
+	local routeLabel = billboard(post, Vector3.new(0, 5.5, 0), UDim2.fromOffset(220, 40), "Sky Songs")
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Play a song"
+	prompt.ObjectText = "Sky Songs"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 10
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = post
+	local markers: { [string]: BasePart } = {}
+	local plotRef: Plot
+	for letter, m in Config.ROUTE.markers do
+		local ring = part({
+			Name = "Marker_" .. letter,
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(0.4, Config.ROUTE.ringRadius * 2, Config.ROUTE.ringRadius * 2),
+			CFrame = routeCenter * CFrame.new(m[1], 0.25, m[2]) * CFrame.Angles(0, 0, math.rad(90)),
+			Material = Enum.Material.Neon,
+			Color = Color3.fromHSV(m[3] / 14, 0.45, 1),
+			Transparency = 0.85,
+			CanCollide = false,
+			CastShadow = false,
+			Parent = model,
+		})
+		ring:SetAttribute("Marker", letter)
+		local tall = part({
+			Name = "MarkerHitbox",
+			Size = Vector3.new(Config.ROUTE.ringRadius * 1.6, 6, Config.ROUTE.ringRadius * 1.6),
+			CFrame = routeCenter * CFrame.new(m[1], 3, m[2]),
+			Transparency = 1,
+			CanCollide = false,
+			CanQuery = false,
+			Parent = model,
+		})
+		tall.Touched:Connect(function(hit)
+			local character = hit:FindFirstAncestorOfClass("Model")
+			local player = character and Players:GetPlayerFromCharacter(character)
+			if player and plotRef and player == plotRef.owner then
+				markerHandler(player, plotRef, letter)
+			end
+		end)
+		markers[letter] = ring
+	end
+	local lines = Instance.new("Folder")
+	lines.Name = "SongLines"
+	lines.Parent = model
+
+	-- The sky whale: 12 dim anchor stars above the island, lit by stamps.
+	local whale = {}
+	local w = Config.WHALE
+	for i, pt in w.points do
+		local star = part({
+			Name = "WhaleStar",
+			Shape = Enum.PartType.Ball,
+			Size = if i == #w.points then Vector3.new(2.4, 2.4, 2.4) else Vector3.new(1.6, 1.6, 1.6),
+			CFrame = facing * CFrame.new((pt[1] - 5) * w.scale, w.height + (pt[2] - 4) * w.scale, 8),
+			Material = Enum.Material.Neon,
+			Color = Color3.fromRGB(170, 190, 255),
+			Transparency = 0.8,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = model,
+		})
+		table.insert(whale, star)
+	end
+	local whaleLines = Instance.new("Folder")
+	whaleLines.Name = "WhaleLines"
+	whaleLines.Parent = model
+
 	-- Launch pads both ways: hub → this island, and this island → hub.
 	local hubPadAt = CFrame.new(center.Unit * 32 + Vector3.new(0, 3.1, 0))
 	launchPad(hubPadAt, (facing * CFrame.new(0, ISLAND_SIZE.Y / 2 + 3, -ISLAND_SIZE.Z / 2 + 14)).Position, rimColor, "Launch → Island " .. index)
 	launchPad(facing * CFrame.new(16, ISLAND_SIZE.Y / 2 + 0.1, -ISLAND_SIZE.Z / 2 + 6), Vector3.new(0, 6, 0) + center.Unit * 12, Color3.fromRGB(140, 200, 255), "Launch → Hub")
 
-	return {
+	local plot: Plot = {
 		index = index,
 		model = model,
 		island = island,
@@ -381,7 +473,17 @@ local function buildPlot(index: number): Plot
 		sign = sign,
 		levelLabel = levelLabel,
 		owner = nil,
+		route = { post = post, prompt = prompt, label = routeLabel, markers = markers, lines = lines },
+		whale = whale,
+		whaleLines = whaleLines,
 	}
+	plotRef = plot
+	prompt.Triggered:Connect(function(player)
+		if player == plot.owner then
+			postHandler(player, plot)
+		end
+	end)
+	return plot
 end
 
 function WorldService.build()
@@ -397,6 +499,11 @@ function WorldService.build()
 	end
 end
 
+-- Read-only access for the cloud smoke test.
+function WorldService.getPlot(index: number): Plot?
+	return plots[index]
+end
+
 function WorldService.claim(player: Player): Plot?
 	for _, plot in plots do
 		if plot.owner == nil then
@@ -410,6 +517,10 @@ end
 
 function WorldService.release(plot: Plot)
 	plot.owner = nil
+	WorldService.clearSongLines(plot)
+	WorldService.showRoute(plot, nil, 1)
+	WorldService.showWhale(plot, 0)
+	WorldService.setPostText(plot, "Sky Songs")
 	plot.sign.Text = "Empty observatory — walk in to claim"
 	plot.levelLabel.Text = ""
 	for _, pedestal in plot.pedestals do
@@ -420,6 +531,82 @@ function WorldService.release(plot: Plot)
 		if child.Name == "Comet" then
 			child:Destroy()
 		end
+	end
+end
+
+-- Route display: the target ring solid, the one after it half-lit, the rest
+-- dim. `route` nil = no song playing.
+function WorldService.showRoute(plot: Plot, route: { string }?, index: number)
+	for letter, ring in plot.route.markers do
+		local t = 0.85
+		if route then
+			if route[index] == letter then
+				t = 0
+			elseif route[index + 1] == letter then
+				t = 0.5
+			end
+		end
+		ring.Transparency = t
+	end
+end
+
+local function beamBetween(a: BasePart, b: BasePart, color: Color3, width: number, parent: Instance)
+	local a0 = Instance.new("Attachment")
+	a0.Parent = a
+	local a1 = Instance.new("Attachment")
+	a1.Parent = b
+	local beam = Instance.new("Beam")
+	beam.Attachment0 = a0
+	beam.Attachment1 = a1
+	beam.Width0 = width
+	beam.Width1 = width
+	beam.FaceCamera = true
+	beam.LightEmission = 1
+	beam.Color = ColorSequence.new(color)
+	beam.Parent = parent
+	-- Attachments live on the parts; remember them so clearing removes them.
+	a0:SetAttribute("SongLine", true)
+	a1:SetAttribute("SongLine", true)
+end
+
+function WorldService.drawSongLine(plot: Plot, from: string, to: string)
+	beamBetween(plot.route.markers[from], plot.route.markers[to], Color3.fromRGB(255, 225, 150), 0.6, plot.route.lines)
+end
+
+function WorldService.clearSongLines(plot: Plot)
+	plot.route.lines:ClearAllChildren()
+	for _, ring in plot.route.markers do
+		for _, child in ring:GetChildren() do
+			if child:IsA("Attachment") and child:GetAttribute("SongLine") then
+				child:Destroy()
+			end
+		end
+	end
+end
+
+function WorldService.setPostText(plot: Plot, text: string)
+	plot.route.label.Text = text
+end
+
+-- Light `count` whale stars and join the lit ones.
+function WorldService.showWhale(plot: Plot, count: number)
+	plot.whaleLines:ClearAllChildren()
+	for _, star in plot.whale do
+		for _, child in star:GetChildren() do
+			child:Destroy()
+		end
+	end
+	for i, star in plot.whale do
+		local lit = i <= count
+		star.Transparency = if lit then 0 else 0.8
+		star.Color = if lit then Color3.fromRGB(150, 220, 255) else Color3.fromRGB(170, 190, 255)
+		-- The eye (last point) is detached: no line into it.
+		if lit and i > 1 and i < #plot.whale then
+			beamBetween(plot.whale[i - 1], star, Color3.fromRGB(140, 210, 255), 0.5, plot.whaleLines)
+		end
+	end
+	if count >= #plot.whale then
+		light(plot.whale[#plot.whale], Color3.fromRGB(150, 220, 255), 30, 3)
 	end
 end
 

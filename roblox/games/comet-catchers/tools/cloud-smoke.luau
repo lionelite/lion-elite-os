@@ -35,7 +35,7 @@ check("shared modules load", function()
 	Config = require(Shared:WaitForChild("Config"))
 	StoreIds = require(Shared:WaitForChild("StoreIds"))
 	Capsules = require(Shared:WaitForChild("Capsules"))
-	for _, name in { "Economy", "Receipts", "SessionLock", "Format" } do
+	for _, name in { "Economy", "Receipts", "SessionLock", "Format", "Songs" } do
 		require(Shared:WaitForChild(name))
 	end
 end)
@@ -67,6 +67,22 @@ check("world builds", function()
 	for i = 1, 6 do
 		assert(world:FindFirstChild("Plot" .. i), "Plot" .. i .. " missing")
 	end
+end)
+
+check("sky songs render (route, lines, whale)", function()
+	local WorldService = require(Server:WaitForChild("WorldService"))
+	local plot = WorldService.getPlot(1)
+	assert(plot, "no plot 1")
+	WorldService.showRoute(plot, { "A", "B", "C" }, 2)
+	WorldService.drawSongLine(plot, "A", "B")
+	assert(#plot.route.lines:GetChildren() == 1, "song line not drawn")
+	WorldService.setPostText(plot, "smoke")
+	WorldService.showWhale(plot, #Config.WHALE.points)
+	assert(plot.whale[1].Transparency == 0, "whale not lit")
+	WorldService.clearSongLines(plot)
+	WorldService.showRoute(plot, nil, 1)
+	WorldService.showWhale(plot, 0)
+	assert(#plot.route.lines:GetChildren() == 0, "lines not cleared")
 end)
 
 local function checkItem(kind: string, key: string, id: number?, price: number, infoType: Enum.InfoType)

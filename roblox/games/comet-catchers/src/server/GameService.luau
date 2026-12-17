@@ -11,6 +11,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Economy = require(Shared.Economy)
 local Capsules = require(Shared.Capsules)
+local Songs = require(Shared.Songs)
 
 local DataService = require(script.Parent.DataService)
 local PurchaseService = require(script.Parent.PurchaseService)
@@ -26,6 +27,7 @@ type Session = {
 	lastAdAt: number?,
 	combo: number,
 	lastCatchAt: number,
+	song: { id: string, index: number }?,
 }
 
 local sessions: { [Player]: Session } = {}
@@ -58,6 +60,10 @@ popRemote.Parent = remotes
 local celebrateRemote = Instance.new("RemoteEvent")
 celebrateRemote.Name = "Celebrate"
 celebrateRemote.Parent = remotes
+-- One note of a sky song: pitch, progress and the next target ring.
+local noteRemote = Instance.new("RemoteEvent")
+noteRemote.Name = "Note"
+noteRemote.Parent = remotes
 
 -- Friends in the same server (computed at join, symmetric). IsFriendsWith
 -- yields and can fail; a failure just means no bonus for that pair.
@@ -164,6 +170,26 @@ local function pushState(player: Player)
 		friends = friendCount(player),
 		friendBonus = Economy.friendMult(Config, friendCount(player)),
 		plot = if session.plot then session.plot.index else nil,
+		marks = profile.sky.marks,
+		stamps = Songs.stamps(profile.sky),
+		chartReady = (function()
+			local n = 0
+			for _, row in Songs.chart(Config, profile.sky) do
+				if row.claimable then
+					n += 1
+				end
+			end
+			return n
+		end)(),
+		song = if session.song
+			then {
+				id = session.song.id,
+				name = Config.SONGS.list[session.song.id].name,
+				index = session.song.index,
+				total = #Config.SONGS.list[session.song.id].route,
+				target = Config.SONGS.list[session.song.id].route[session.song.index],
+			}
+			else nil,
 		combo = if os.clock() - session.lastCatchAt <= Config.COMET.combo.windowSeconds then session.combo else 0,
 	})
 end
@@ -250,6 +276,12 @@ function actions.openCapsule(player, session, capsuleId)
 	if type(capsuleId) ~= "string" or not capsule or capsule.currency ~= "Stardust" then
 		return false, "BAD_CAPSULE"
 	end
+	-- Stardust can be bought with Robux, so a Stardust capsule is a paid
+	-- random item too: refused wherever they are restricted, and when the
+	-- policy lookup failed. The Star Chart is the guaranteed route there.
+	if PurchaseService.isPaidRandomRestricted(player) then
+		return false, "RESTRICTED_REGION"
+	end
 	if #session.profile.starlings >= Config.INVENTORY_CAP then
 		return false, "INVENTORY_FULL"
 	end
@@ -305,6 +337,160 @@ function actions.goHome(player, session)
 	end
 	character:PivotTo(session.plot.spawnCFrame)
 	return true, nil
+end
+
+-- Sky songs -------------------------------------------------------------------
+
+local function songRoute(id: string): { string }
+	return Config.SONGS.list[id].route
+end
+
+local function startSong(player: Player, session: Session, id: string): (boolean, string?)
+	if not session.plot then
+		return false, "NO_PLOT"
+	end
+	if not Config.SONGS.list[id] then
+		return false, "UNKNOWN"
+	end
+	if not Songs.isUnlocked(Config, session.profile.sky, id) then
+		return false, "SONG_LOCKED"
+	end
+	session.song = { id = id, index = 1 }
+	WorldService.clearSongLines(session.plot)
+	WorldService.showRoute(session.plot, songRoute(id), 1)
+	WorldService.setPostText(session.plot, ("♪ %s  0/%d"):format(Config.SONGS.list[id].name, #songRoute(id)))
+	analytics(function()
+		AnalyticsService:LogCustomEvent(player, "song_start", 1, { [Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = id })
+	end)
+	pushState(player)
+	return true, nil
+end
+
+local function stopSong(session: Session)
+	session.song = nil
+	if session.plot then
+		WorldService.clearSongLines(session.plot)
+		WorldService.showRoute(session.plot, nil, 1)
+		WorldService.setPostText(session.plot, "Sky Songs")
+	end
+end
+
+local function onMarker(player: Player, plot: WorldService.Plot, letter: string)
+	local session = sessions[player]
+	if not session or session.plot ~= plot or not session.song then
+		return
+	end
+	local song = session.song
+	local route = songRoute(song.id)
+	if route[song.index] ~= letter then
+		return -- only the expected ring counts; wrong rings never advance
+	end
+	local semis = Config.ROUTE.markers[letter][3]
+	if song.index > 1 then
+		WorldService.drawSongLine(plot, route[song.index - 1], letter)
+	end
+	song.index += 1
+	local done = song.index > #route
+	noteRemote:FireClient(player, { letter = letter, semitones = semis, index = song.index - 1, total = #route, done = done, next = route[song.index] })
+	if not done then
+		WorldService.showRoute(plot, route, song.index)
+		WorldService.setPostText(plot, ("♪ %s  %d/%d"):format(Config.SONGS.list[song.id].name, song.index - 1, #route))
+		pushState(player)
+		return
+	end
+
+	local result = Songs.complete(Config, session.profile.sky, song.id, os.time() // 86400)
+	WorldService.showWhale(plot, Songs.whalePoints(Config, session.profile.sky))
+	celebrateRemote:FireClient(player, {
+		kind = "song",
+		name = Config.SONGS.list[song.id].name,
+		route = (function()
+			local notes = {}
+			for _, l in route do
+				table.insert(notes, Config.ROUTE.markers[l][3])
+			end
+			return notes
+		end)(),
+		firstClear = result.firstClear,
+		marksGained = result.marksGained,
+		stamps = result.stamps,
+		marks = session.profile.sky.marks,
+	})
+	analytics(function()
+		AnalyticsService:LogCustomEvent(player, "song_finish", 1, { [Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = song.id })
+	end)
+	task.delay(1.5, function()
+		if session.song == song then
+			stopSong(session)
+			pushState(player)
+		end
+	end)
+	pushState(player)
+end
+
+local function onPost(player: Player)
+	local session = sessions[player]
+	if not session then
+		return
+	end
+	startSong(player, session, Songs.suggested(Config, session.profile.sky))
+end
+
+function actions.startSong(player, session, id)
+	if type(id) ~= "string" then
+		return false, "UNKNOWN"
+	end
+	return startSong(player, session, id)
+end
+
+function actions.leaveSong(_player, session)
+	stopSong(session)
+	return true, nil
+end
+
+function actions.getSky(_player, session)
+	local sky = session.profile.sky
+	local counts = {}
+	for _, species in session.profile.starlings do
+		counts[species] = (counts[species] or 0) + 1
+	end
+	local index = {}
+	for _, row in Config.CHART do
+		local def = Config.SPECIES[row.species]
+		table.insert(index, {
+			species = row.species,
+			seen = sky.index[row.species] == true,
+			name = if sky.index[row.species] then def.name else "???",
+			rarity = def.rarity,
+			income = def.income,
+			owned = counts[row.species] or 0,
+			color = def.color,
+		})
+	end
+	local chart = Songs.chart(Config, sky)
+	for _, row in chart do
+		row.name = Config.SPECIES[row.species].name
+		row.rarity = Config.SPECIES[row.species].rarity
+	end
+	return true, { songs = Songs.list(Config, sky), chart = chart, index = index, marks = sky.marks, stamps = Songs.stamps(sky) }
+end
+
+function actions.claimChart(player, session, species)
+	if type(species) ~= "string" then
+		return false, "UNKNOWN"
+	end
+	if #session.profile.starlings >= Config.INVENTORY_CAP then
+		return false, "INVENTORY_FULL" -- checked first so a full inventory never burns a claim
+	end
+	local got, why = Songs.claim(Config, session.profile.sky, species)
+	if not got then
+		return false, why
+	end
+	giveStarling(player, session.profile, got, "the Star Chart")
+	analytics(function()
+		AnalyticsService:LogCustomEvent(player, "chart_claim", 1, { [Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = got })
+	end)
+	return true, got
 end
 
 function actions.getOdds(player, session, capsuleId)
@@ -473,7 +659,7 @@ local function onPlayerAdded(player: Player)
 	reachStep(player, profile, "joined")
 	local firstSession = Economy.isFirstSession(profile)
 
-	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "", combo = 0, lastCatchAt = 0 }
+	local session: Session = { profile = profile, plot = WorldService.claim(player), actionTimes = {}, lastEquippedKey = "", combo = 0, lastCatchAt = 0, song = nil }
 	sessions[player] = session
 
 	-- One-time pass items bought outside the game (website, another server).
@@ -493,6 +679,9 @@ local function onPlayerAdded(player: Player)
 	end)
 	if player.Character then
 		onCharacter(player, player.Character)
+	end
+	if session.plot then
+		WorldService.showWhale(session.plot, Songs.whalePoints(Config, profile.sky))
 	end
 	if not session.plot then
 		toast(player, "This server's observatories are all taken. You can still collect in a friend's server!")
@@ -522,6 +711,7 @@ end
 local function onPlayerRemoving(player: Player)
 	local session = sessions[player]
 	if session and session.plot then
+		session.song = nil
 		WorldService.release(session.plot)
 	end
 	sessions[player] = nil
@@ -537,6 +727,7 @@ end
 function GameService.start()
 	remotes.Parent = ReplicatedStorage
 	PurchaseService.setGrantHandlers(grantHandlers, pushState)
+	WorldService.setRouteHandlers(onMarker, onPost)
 
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
