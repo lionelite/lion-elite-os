@@ -5,7 +5,7 @@ for _, growth in { 1.8, 2.0, 2.2, 2.4 } do
 	for _, base in { 20, 30, 40 } do
 		Config.LEVELS.xpGrowth = growth
 		Config.LEVELS.xpBase = base
-		local h = sim(Config)
-		print(("growth %.1f base %d: L5 %.0fm  L12 %.0fm  L22 %.1fh  L35 %.1fh  L50 %.1fh"):format(growth, base, h[5] * 60, h[12] * 60, h[22], h[35], h[50]))
+		local clear, h = sim(Config)
+		print(("growth %.1f base %d: all levels %.0fm  R10 %.1fh  R30 %.1fh  R50 %.1fh"):format(growth, base, clear[#clear], h[10], h[30], h[50]))
 	end
 end

@@ -833,8 +833,8 @@ end
 local function buildZone(index: number, def: any, hubSpawnTop: Vector3): Zone
 	-- Each zone heads out through a gap between the six home islands (which
 	-- sit every 60 degrees from 0).
-	local GAP_DEGREES = { 30, 150, 270, 90 }
-	local angle = math.rad(GAP_DEGREES[(index - 2) % #GAP_DEGREES + 1])
+	local GAP_DEGREES = { 30, 90, 150, 210, 270, 330 }
+	local angle = math.rad(GAP_DEGREES[(def.course - 1) % #GAP_DEGREES + 1])
 	local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
 	local side = Vector3.new(-dir.Z, 0, dir.X)
 	local color = zoneColor(def)
@@ -881,7 +881,7 @@ local function buildZone(index: number, def: any, hubSpawnTop: Vector3): Zone
 		if roll < def.moving then
 			-- Slide side to side; it will not carry you, so time the landing.
 			local home = platform.CFrame
-			local swing = rng:NextNumber(6, 9) * (if i % 2 == 0 then 1 else -1)
+			local swing = rng:NextNumber(4, 6) * (if i % 2 == 0 then 1 else -1)
 			local period = rng:NextNumber(3.5, 5.5)
 			for _, piece in { platform, trims[i] } do
 				TweenService:Create(piece, TweenInfo.new(period, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
@@ -915,7 +915,7 @@ local function buildZone(index: number, def: any, hubSpawnTop: Vector3): Zone
 	end
 
 	-- Sign at the start of the run.
-	billboard(platforms[1], Vector3.new(0, 9, 0), UDim2.fromOffset(320, 60), ("%s\nLevel %d"):format(def.name, def.level)).TextColor3 = color
+	billboard(platforms[1], Vector3.new(0, 9, 0), UDim2.fromOffset(320, 60), ("LEVEL %d\n%s"):format(def.course, def.name)).TextColor3 = color
 
 	-- Beacon: a tall light at the end. Touching its pad pays the run bonus
 	-- (server) and launches you back to the hub (client, as any launch pad).
@@ -942,8 +942,11 @@ local function buildZone(index: number, def: any, hubSpawnTop: Vector3): Zone
 	-- level before launching; the server only pays players who qualify).
 	local padAt = CFrame.new(dir * 24 + Vector3.new(0, 3.1, 0))
 	local first = platforms[1]
-	local pad = launchPad(padAt, first.Position + Vector3.new(0, 6, 0), color, ("%s · Lv %d"):format(def.name, def.level))
-	pad:SetAttribute("LaunchLevel", def.level)
+	local pad = launchPad(padAt, first.Position + Vector3.new(0, 6, 0), color, ("Level %d · %s"):format(def.course, def.name))
+	-- Locked until the previous course is cleared; the client checks before
+	-- launching, and the server only pays players for whom it is open.
+	pad:SetAttribute("Zone", def.id)
+	pad:SetAttribute("Course", def.course)
 	pad:SetAttribute("LaunchSeconds", math.clamp((first.Position - padAt.Position).Magnitude / 170, 2.2, 4.5))
 
 	local center = (platforms[1].Position + last.Position) / 2

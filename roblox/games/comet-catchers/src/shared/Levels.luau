@@ -2,8 +2,9 @@
 -- Levels and galaxy zones. Pure rules: no Roblox APIs, Config passed in, so
 -- Lune tests run this file directly.
 --
--- Profile fields used: level (1..maxLevel), xp (progress inside the current
--- level), zones { [id]: true } (runs cleared at least once).
+-- Profile fields used: level (the player's Rank, 1..maxLevel), xp (progress
+-- inside the current rank), zones { [id]: true } (courses cleared at least
+-- once; clearing one opens the next).
 
 local Levels = {}
 
@@ -69,16 +70,58 @@ function Levels.zone(config: any, id: string): (any, number?)
 	return nil, nil
 end
 
-function Levels.isUnlocked(config: any, level: number, zoneId: string): boolean
-	local z = Levels.zone(config, zoneId)
-	return z ~= nil and level >= z.level
+-- Courses in order (the zones with a `course` number).
+function Levels.courses(config: any): { any }
+	local list = {}
+	for _, z in config.ZONES do
+		if z.course then
+			table.insert(list, z)
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.course < b.course
+	end)
+	return list
 end
 
--- The next zone this level has not opened yet (nil once all are open).
-function Levels.nextZone(config: any, level: number): any?
-	for _, z in config.ZONES do
-		if level < z.level then
+-- Course 1 is always open; each later course opens when the one before it
+-- has been cleared (its beacon reached) once.
+function Levels.isOpen(config: any, profile: any, zoneId: string): boolean
+	local z = Levels.zone(config, zoneId)
+	if not z or not z.course then
+		return false
+	end
+	if z.course == 1 then
+		return true
+	end
+	for _, other in config.ZONES do
+		if other.course == z.course - 1 then
+			return profile.zones[other.id] == true
+		end
+	end
+	return false
+end
+
+-- The course to aim for next: the first open one not cleared yet, else nil
+-- (everything cleared).
+function Levels.nextCourse(config: any, profile: any): any?
+	for _, z in Levels.courses(config) do
+		if Levels.isOpen(config, profile, z.id) and not profile.zones[z.id] then
 			return z
+		end
+	end
+	return nil
+end
+
+-- The course a first clear of `zoneId` opens, if any.
+function Levels.opens(config: any, zoneId: string): any?
+	local z = Levels.zone(config, zoneId)
+	if not z or not z.course then
+		return nil
+	end
+	for _, other in config.ZONES do
+		if other.course == z.course + 1 then
+			return other
 		end
 	end
 	return nil

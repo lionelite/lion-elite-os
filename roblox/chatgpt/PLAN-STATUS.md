@@ -64,3 +64,10 @@ which has no players.
   and FOV. Pacing is pinned by `tests/levels.spec.luau`, and engine geometry by the
   smoke test's "galaxy zones build and can be crossed" check.
 - The ChatGPT brief now asks for the detailed design of this direction.
+
+## Version 16 (2026-12-17): Levels open in order (owner direction)
+
+- The owner could not reach any zone: all were gated on XP level 5+. Now six
+  courses named Level 1 to Level 6; Level 1 is open from the start and each
+  beacon clear opens the next. XP level is renamed **Rank** and only adds speed
+  and jump. Every hop is checked jumpable at Rank 1 (unit test and smoke test).

@@ -68,13 +68,13 @@ Config.MOVEMENT = {
 	launchSeconds = 2.2, -- flight time hub ⇄ island on a launch pad
 }
 
--- Levels: the spine of the game. Catching comets, clearing zone runs and
--- playing sky songs give XP. Every level makes you faster and jump higher,
--- and new zones of the galaxy open at set levels. Rules in Levels.luau;
--- the curve is pinned by tests/levels.spec.luau's pacing simulation.
+-- Rank: catching comets, clearing courses and playing sky songs give XP.
+-- Every rank makes you faster and jump higher (players see "Rank"; courses
+-- are the "Levels"). Rules in Levels.luau; pacing pinned by
+-- tests/levels.spec.luau.
 Config.LEVELS = {
 	maxLevel = 50,
-	xpBase = 20, -- XP from level n to n+1 = xpBase * n ^ xpGrowth
+	xpBase = 40, -- XP from level n to n+1 = xpBase * n ^ xpGrowth
 	xpGrowth = 2.2, -- tools/levels-sweep: ~6 min to zone 2, ~2 h to zone 4, ~8 h to max
 	speedPerLevel = 0.6, -- walk speed + this per level above 1…
 	maxWalkSpeed = 52, -- …up to this
@@ -85,39 +85,55 @@ Config.LEVELS = {
 	beaconCooldown = 30, -- seconds before the same zone's beacon pays again
 }
 
--- The galaxy: zones further out from the hub, each opened by level. Higher
--- zones are harder runs (wider gaps, moving and fading platforms, meteors)
--- and pay more Stardust and XP per comet. Each run ends at a beacon that
--- pays a run bonus and launches you back to the hub, so a zone can be
--- grinded. Zone 1 is your home island.
+-- The galaxy: six courses ("Level 1" to "Level 6") heading out from the hub.
+-- Level 1 is open from the start; reaching a course's beacon opens the next.
+-- Every hop is jumpable at the starting walk speed, so no course is walled
+-- off by grinding: difficulty comes from smaller platforms, sliding and
+-- fading platforms and meteors. Rank (XP) makes you faster, which makes every
+-- course easier and quicker, and higher courses pay more, so they are worth
+-- grinding. Zone 1 ("home") is your own island, not a course.
 Config.ZONES = {
-	{ id = "home", name = "Home Orbit", level = 1, reward = 1, xp = 10 },
+	{ id = "home", name = "Home Orbit", reward = 1, xp = 10 },
 	{
-		id = "nebula", name = "Nebula Reef", level = 5, reward = 3, xp = 20,
-		distance = 330, height = 40, platforms = 9, gap = 9, platformSize = 22,
+		id = "steps", course = 1, name = "Starlight Steps", reward = 2, xp = 15,
+		distance = 250, height = 25, platforms = 7, gap = 5, platformSize = 24,
 		moving = 0, fading = 0, meteors = false,
-		cometSeconds = 2.5, despawnSeconds = 16, beaconXp = 150, beaconSeconds = 90,
+		cometSeconds = 2.5, despawnSeconds = 18, beaconXp = 100, beaconSeconds = 60,
+		color = { 140, 220, 255 },
+	},
+	{
+		id = "nebula", course = 2, name = "Nebula Reef", reward = 4, xp = 20,
+		distance = 350, height = 40, platforms = 9, gap = 7, platformSize = 20,
+		moving = 0, fading = 0, meteors = false,
+		cometSeconds = 2.4, despawnSeconds = 16, beaconXp = 180, beaconSeconds = 90,
 		color = { 200, 120, 255 },
 	},
 	{
-		id = "belt", name = "Asteroid Belt", level = 12, reward = 7, xp = 35,
-		distance = 520, height = 70, platforms = 11, gap = 14, platformSize = 18,
-		moving = 0.35, fading = 0, meteors = false,
-		cometSeconds = 2.2, despawnSeconds = 13, beaconXp = 400, beaconSeconds = 150,
+		id = "belt", course = 3, name = "Asteroid Belt", reward = 7, xp = 30,
+		distance = 460, height = 60, platforms = 10, gap = 8, platformSize = 18,
+		moving = 0.45, fading = 0, meteors = false,
+		cometSeconds = 2.2, despawnSeconds = 14, beaconXp = 320, beaconSeconds = 150,
 		color = { 255, 170, 90 },
 	},
 	{
-		id = "pulsar", name = "Pulsar Rift", level = 22, reward = 16, xp = 60,
-		distance = 720, height = 105, platforms = 13, gap = 17, platformSize = 16,
-		moving = 0.3, fading = 0.3, meteors = true,
-		cometSeconds = 2, despawnSeconds = 11, beaconXp = 1000, beaconSeconds = 240,
+		id = "tail", course = 4, name = "Comet Tail", reward = 12, xp = 45,
+		distance = 580, height = 85, platforms = 11, gap = 9, platformSize = 16,
+		moving = 0.15, fading = 0.4, meteors = false,
+		cometSeconds = 2.1, despawnSeconds = 12, beaconXp = 600, beaconSeconds = 240,
+		color = { 120, 255, 180 },
+	},
+	{
+		id = "pulsar", course = 5, name = "Pulsar Rift", reward = 20, xp = 65,
+		distance = 710, height = 110, platforms = 12, gap = 10, platformSize = 15,
+		moving = 0.25, fading = 0.3, meteors = true,
+		cometSeconds = 2, despawnSeconds = 11, beaconXp = 1200, beaconSeconds = 330,
 		color = { 90, 220, 255 },
 	},
 	{
-		id = "horizon", name = "Event Horizon", level = 35, reward = 40, xp = 100,
-		distance = 930, height = 145, platforms = 15, gap = 20, platformSize = 14,
-		moving = 0.4, fading = 0.4, meteors = true,
-		cometSeconds = 1.8, despawnSeconds = 9, beaconXp = 2500, beaconSeconds = 400,
+		id = "horizon", course = 6, name = "Event Horizon", reward = 35, xp = 100,
+		distance = 850, height = 140, platforms = 14, gap = 11, platformSize = 13,
+		moving = 0.3, fading = 0.35, meteors = true,
+		cometSeconds = 1.8, despawnSeconds = 9, beaconXp = 2500, beaconSeconds = 450,
 		color = { 255, 90, 140 },
 	},
 }

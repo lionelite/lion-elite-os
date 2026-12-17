@@ -49,35 +49,56 @@ return function(t)
 		t.ok(Levels.doubleJumpPower(Config, 30) > Levels.doubleJumpPower(Config, 1))
 	end)
 
-	t.test("zones open in order, each harder and better paid than the last", function()
+	t.test("Level 1 is open from the start; each clear opens the next level", function()
 		t.eq(Config.ZONES[1].id, "home")
-		t.eq(Config.ZONES[1].level, 1)
-		for i = 2, #Config.ZONES do
-			local a, b = Config.ZONES[i - 1], Config.ZONES[i]
-			t.ok(b.level > a.level, b.id .. " opens later")
-			t.ok(b.reward > a.reward and b.xp > a.xp, b.id .. " pays more")
-			if a.gap then
-				t.ok(b.gap > a.gap and b.platformSize <= a.platformSize, b.id .. " is harder to cross")
-				t.ok(b.distance > a.distance and b.height > a.height, b.id .. " is further out")
+		local courses = Levels.courses(Config)
+		t.eq(#courses, #Config.ZONES - 1)
+		for i, z in courses do
+			t.eq(z.course, i)
+		end
+		local p = Economy.newProfile(Config, NOW)
+		t.ok(Levels.isOpen(Config, p, courses[1].id), "Level 1 open for a brand-new player")
+		for i = 2, #courses do
+			t.ok(not Levels.isOpen(Config, p, courses[i].id), courses[i].id .. " locked at first")
+		end
+		t.ok(not Levels.isOpen(Config, p, "home"))
+		for i, z in courses do
+			t.eq(Levels.nextCourse(Config, p).id, z.id)
+			t.ok(Levels.isOpen(Config, p, z.id))
+			local opened = Levels.opens(Config, z.id)
+			t.eq(opened and opened.id, courses[i + 1] and courses[i + 1].id)
+			p.zones[z.id] = true
+			if courses[i + 1] then
+				t.ok(Levels.isOpen(Config, p, courses[i + 1].id), courses[i + 1].id .. " opens after " .. z.id)
 			end
 		end
-		t.ok(Levels.isUnlocked(Config, 5, "nebula"))
-		t.ok(not Levels.isUnlocked(Config, 4, "nebula"))
-		t.eq(Levels.nextZone(Config, 1).id, "nebula")
-		t.eq(Levels.nextZone(Config, Config.LEVELS.maxLevel), nil)
+		t.eq(Levels.nextCourse(Config, p), nil)
+		-- Rank never opens a level on its own.
+		local ranked = Economy.newProfile(Config, NOW)
+		ranked.level = Config.LEVELS.maxLevel
+		t.ok(not Levels.isOpen(Config, ranked, courses[2].id))
 	end)
 
-	t.test("every gap can be jumped at the zone's gate level", function()
+	t.test("each level is harder and better paid than the last", function()
+		local courses = Levels.courses(Config)
+		for i = 2, #courses do
+			local a, b = courses[i - 1], courses[i]
+			t.ok(b.reward > a.reward and b.xp > a.xp and b.beaconXp > a.beaconXp, b.id .. " pays more")
+			t.ok(b.gap > a.gap and b.platformSize <= a.platformSize, b.id .. " is harder to cross")
+			t.ok(b.distance > a.distance and b.height > a.height, b.id .. " is further out")
+			t.ok(b.platforms >= a.platforms, b.id .. " is at least as long")
+		end
+		t.ok((courses[1].moving or 0) == 0 and (courses[1].fading or 0) == 0 and not courses[1].meteors, "Level 1 has no hazards")
+	end)
+
+	t.test("every gap can be jumped at Rank 1 (base speed)", function()
 		-- Run-up jump (Roblox default jump ~53 studs/s up) plus the double jump.
 		local g = 196.2
-		for _, z in Config.ZONES do
-			if z.gap then
-				local speed = Levels.walkSpeed(Config, z.level)
-				local air = 2 * 53 / g + 2 * Levels.doubleJumpPower(Config, z.level) / g
-				local reach = speed * air
-				t.ok(reach > z.gap * 1.5, ("%s: reach %.0f vs gap %d"):format(z.id, reach, z.gap))
-				-- …but a single jump alone does not trivialise the last zones.
-			end
+		local reach = Levels.walkSpeed(Config, 1) * (2 * 53 + 2 * Levels.doubleJumpPower(Config, 1)) / g
+		for _, z in Levels.courses(Config) do
+			-- gap + sideways zigzag (≤ half a platform) + a moving platform's slide (6)
+			local worst = math.sqrt((z.gap + z.platformSize) ^ 2 + (0.5 * z.platformSize) ^ 2) - z.platformSize + 6
+			t.ok(worst < reach * 0.75, ("%s: worst hop %.1f vs reach %.1f"):format(z.id, worst, reach))
 		end
 	end)
 
@@ -95,15 +116,14 @@ return function(t)
 		end)
 	end)
 
-	t.test("pacing: a quick first zone, then a long grind (tools/levels-sweep)", function()
-		local h = levelSim(Config)
+	t.test("pacing: levels come fast, Rank is the long grind (tools/levels-sweep)", function()
+		local clear, h = levelSim(Config)
 		local function between(name, value, lo, hi)
 			t.ok(value >= lo and value <= hi, ("%s: %.2f not in [%.2f, %.2f]"):format(name, value, lo, hi))
 		end
-		between("minutes to Nebula Reef", h[5] * 60, 3, 10)
-		between("minutes to Asteroid Belt", h[12] * 60, 20, 60)
-		between("hours to Pulsar Rift", h[22], 1, 3.5)
-		between("hours to Event Horizon", h[35], 3, 9)
-		between("hours to max level", h[Config.LEVELS.maxLevel], 6, 20)
+		between("minutes to clear Level 1", clear[1], 0.1, 2)
+		between("minutes to clear every level", clear[#clear], 1, 15)
+		between("hours to Rank 30", h[30], 1, 3)
+		between("hours to max Rank", h[Config.LEVELS.maxLevel], 6, 12)
 	end)
 end

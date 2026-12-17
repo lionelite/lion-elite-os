@@ -348,7 +348,7 @@ novaFill.Parent = novaTrack
 local novaText = label(novaTrack, "", UDim2.new(1, -12, 1, -6), UDim2.fromOffset(6, 3), { TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 2 })
 
 -- Level: badge plus XP bar. Levels make you faster and open the galaxy.
-local levelBadge = label(hud, "Lv 1", UDim2.fromOffset(58, 26), UDim2.fromOffset(12, 128), {
+local levelBadge = label(hud, "Rank 1", UDim2.fromOffset(58, 26), UDim2.fromOffset(12, 128), {
 	TextXAlignment = Enum.TextXAlignment.Center,
 	TextColor3 = Color3.fromRGB(20, 20, 40),
 	BackgroundTransparency = 0,
@@ -813,10 +813,8 @@ local function refreshGoals(silent: boolean?)
 	elseif lastState then
 		if lastState.stardust >= lastState.supernovaCost then
 			goalText.Text = "Press SUPERNOVA!"
-		elseif lastState.openZone then
-			goalText.Text = ("Launch to %s from the hub and reach its beacon"):format(lastState.openZone)
-		elseif lastState.nextZone then
-			goalText.Text = ("Reach Level %d to open %s"):format(lastState.nextZone.level, lastState.nextZone.name)
+		elseif lastState.nextCourse then
+			goalText.Text = ("Launch to Level %d (%s) from the hub and reach its beacon"):format(lastState.nextCourse.course, lastState.nextCourse.name)
 		else
 			goalText.Text = "Reach Supernova for a permanent boost"
 		end
@@ -881,7 +879,7 @@ StateEvent.OnClientEvent:Connect(function(state)
 	end
 	songsBtn.Text = if state.chartReady > 0 then ("Songs\n%d to claim!"):format(state.chartReady) else ("Songs\n%d/6"):format(state.stamps)
 	songsBtn.BackgroundColor3 = if state.chartReady > 0 then THEME.accent else Color3.fromRGB(200, 150, 60)
-	levelBadge.Text = "Lv " .. state.level
+	levelBadge.Text = "Rank " .. state.level
 	if state.xpToNext then
 		TweenService:Create(xpFill, TweenInfo.new(0.3), { Size = UDim2.fromScale(math.clamp(state.xp / state.xpToNext, 0, 1), 1) }):Play()
 		xpText.Text = ("XP %s / %s"):format(Format.short(state.xp), Format.short(state.xpToNext))
@@ -1148,7 +1146,7 @@ CelebrateEvent.OnClientEvent:Connect(function(info)
 		if root then
 			burst(root.Position, Color3.fromRGB(120, 230, 255), 120, 50)
 		end
-		local big = label(gui, ("LEVEL %d!"):format(info.level), UDim2.fromScale(0.8, 0.16), UDim2.fromScale(0.1, 0.28), {
+		local big = label(gui, ("RANK %d!"):format(info.level), UDim2.fromScale(0.8, 0.16), UDim2.fromScale(0.1, 0.28), {
 			TextXAlignment = Enum.TextXAlignment.Center,
 			TextColor3 = Color3.fromRGB(200, 250, 255),
 			TextStrokeColor3 = Color3.fromRGB(20, 90, 160),
@@ -1162,20 +1160,21 @@ CelebrateEvent.OnClientEvent:Connect(function(info)
 			task.wait(0.55)
 			big:Destroy()
 		end)
-		toast(("Level %d: faster! Speed %d  ·  +%s %s"):format(info.level, math.floor(info.speed + 0.5), Format.short(info.payout), Config.CURRENCY))
-		for _, name in info.unlocked do
-			task.delay(1.5, function()
-				fanfare(8, 0.8)
-				toast(("NEW ZONE OPEN: %s! Find its launch pad at the hub."):format(name))
-			end)
-		end
+		toast(("Rank %d: you're faster! Speed %d  ·  +%s %s"):format(info.level, math.floor(info.speed + 0.5), Format.short(info.payout), Config.CURRENCY))
 	elseif info.kind == "beacon" then
 		fanfare(if info.first then 8 else 5, 0.9)
 		fovPunch(16)
 		if root then
 			burst(root.Position + Vector3.new(0, 3, 0), THEME.accent, if info.first then 160 else 70, 45)
 		end
-		toast(("%s %s! +%s %s, +%d XP"):format(info.zone, if info.first then "cleared for the first time" else "run complete", Format.short(info.stardust), Config.CURRENCY, info.xp))
+		toast(("Level %d %s! +%s %s, +%d XP"):format(info.course, if info.first then "cleared" else "run complete", Format.short(info.stardust), Config.CURRENCY, info.xp))
+		if info.opened then
+			task.delay(1.2, function()
+				fanfare(8, 0.8)
+				fovPunch(10)
+				toast(("LEVEL %d UNLOCKED: %s! Its launch pad at the hub is open."):format(info.opened.course, info.opened.name))
+			end)
+		end
 	elseif info.kind == "upgrade" then
 		fanfare(3, 1.1)
 		fovPunch(5)
@@ -1252,12 +1251,12 @@ local function setupCharacter(character: Model)
 		if typeof(target) ~= "Vector3" or os.clock() - launchedAt < 1.5 then
 			return
 		end
-		local need = hit:GetAttribute("LaunchLevel")
-		local level = if lastState then lastState.level else 1
-		if type(need) == "number" and level < need then
+		local zoneId = hit:GetAttribute("Zone")
+		local course = hit:GetAttribute("Course")
+		if type(zoneId) == "string" and not (lastState and lastState.courseOpen and lastState.courseOpen[zoneId]) then
 			if os.clock() - lockedToastAt > 3 then
 				lockedToastAt = os.clock()
-				toast(("Locked: reach Level %d to launch here (you are Level %d)."):format(need, level))
+				toast(("Level %d is locked: reach the beacon at the end of Level %d first."):format(course or 0, (course or 2) - 1))
 				play("click", 0.6, 0.6)
 			end
 			return

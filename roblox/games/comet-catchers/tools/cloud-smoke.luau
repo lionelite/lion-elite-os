@@ -96,24 +96,25 @@ check("galaxy zones build and can be crossed", function()
 		end
 	end
 	assert(#zones == expected, ("%d zones built, %d configured"):format(#zones, expected))
-	-- Hub pads: one per zone, each locked at that zone's level.
-	local padLevels = {}
+	-- Hub pads: one per course, tagged with the course it launches to.
+	local pads = {}
 	for _, d in workspace.World:GetDescendants() do
-		if d.Name == "LaunchPad" and d:GetAttribute("LaunchLevel") then
-			padLevels[d:GetAttribute("LaunchLevel")] = true
+		if d.Name == "LaunchPad" and d:GetAttribute("Zone") then
+			pads[d:GetAttribute("Zone")] = d:GetAttribute("Course")
 		end
 	end
+	-- Every hop is within reach at Rank 1 (run-up jump + double jump), so a
+	-- brand-new player can clear every level.
+	local reach = Levels.walkSpeed(Config, 1) * (2 * 53 + 2 * Levels.doubleJumpPower(Config, 1)) / workspace.Gravity
 	for _, zone in zones do
 		local def = zone.def
 		assert(#zone.platforms == def.platforms, def.id .. ": platform count")
-		assert(padLevels[def.level], def.id .. ": no hub pad locked at level " .. def.level)
+		assert(pads[def.id] == def.course, def.id .. ": no hub pad for Level " .. tostring(def.course))
 		assert(zone.beacon:GetAttribute("Beacon") == def.id, def.id .. ": beacon not tagged")
-		-- Every hop is within reach at the gate level (run-up jump + double jump).
-		local reach = Levels.walkSpeed(Config, def.level) * (2 * 53 + 2 * Levels.doubleJumpPower(Config, def.level)) / workspace.Gravity
 		for i = 2, #zone.platforms do
 			local a, b = zone.platforms[i - 1], zone.platforms[i]
 			local centre = Vector3.new(b.Position.X - a.Position.X, 0, b.Position.Z - a.Position.Z).Magnitude
-			local edge = centre - (a.Size.X + b.Size.X) / 2 + 9 -- + worst-case slide of a moving platform
+			local edge = centre - (a.Size.X + b.Size.X) / 2 + 6 -- + worst-case slide of a moving platform
 			assert(edge < reach * 0.75, ("%s hop %d: %.0f studs vs reach %.0f"):format(def.id, i, edge, reach))
 		end
 		assert(WorldService.inZone(zone, zone.platforms[3].Position + Vector3.new(0, 4, 0)), def.id .. ": run not inside its own zone")

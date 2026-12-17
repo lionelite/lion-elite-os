@@ -198,18 +198,17 @@ local function pushState(player: Player)
 		level = profile.level,
 		xp = profile.xp,
 		xpToNext = Levels.xpToNext(Config, profile.level),
-		nextZone = (function()
-			local z = Levels.nextZone(Config, profile.level)
-			return if z then { name = z.name, level = z.level } else nil
-		end)(),
-		-- The first open zone whose run has not been cleared yet (for goals).
-		openZone = (function()
-			for _, z in Config.ZONES do
-				if z.beaconXp and profile.level >= z.level and not profile.zones[z.id] then
-					return z.name
-				end
+		-- Courses: which are open (launch pads check this) and the next to clear.
+		courseOpen = (function()
+			local open = {}
+			for _, z in Levels.courses(Config) do
+				open[z.id] = Levels.isOpen(Config, profile, z.id)
 			end
-			return nil
+			return open
+		end)(),
+		nextCourse = (function()
+			local z = Levels.nextCourse(Config, profile)
+			return if z then { name = z.name, course = z.course } else nil
 		end)(),
 		zonesCleared = (function()
 			local n = 0
@@ -265,19 +264,12 @@ local function grantXp(player: Player, amount: number)
 	local profile = session.profile
 	local payout = math.floor(math.max(income(player, profile), 5) * Config.LEVELS.levelUpSeconds * (up.to - up.from))
 	Economy.add(profile, payout)
-	local unlocked = {}
-	for _, z in Config.ZONES do
-		if z.level > up.from and z.level <= up.to then
-			table.insert(unlocked, z.name)
-		end
-	end
 	applySpeed(player)
 	celebrateRemote:FireClient(player, {
 		kind = "levelup",
 		level = up.to,
 		payout = payout,
 		speed = Levels.walkSpeed(Config, up.to),
-		unlocked = unlocked,
 	})
 	analytics(function()
 		AnalyticsService:LogProgressionEvent(player, "level", Enum.AnalyticsProgressionType.Complete, up.to)
@@ -333,7 +325,7 @@ end
 local function canCatchIn(zone: WorldService.Zone): (Player) -> boolean
 	return function(player)
 		local s = sessions[player]
-		return s ~= nil and s.profile.level >= zone.def.level
+		return s ~= nil and Levels.isOpen(Config, s.profile, zone.def.id)
 	end
 end
 
@@ -361,7 +353,7 @@ end
 
 function onBeacon(player: Player, zone: WorldService.Zone)
 	local session = sessions[player]
-	if not session or session.profile.level < zone.def.level then
+	if not session or not Levels.isOpen(Config, session.profile, zone.def.id) then
 		return
 	end
 	local id = zone.def.id
@@ -373,7 +365,16 @@ function onBeacon(player: Player, zone: WorldService.Zone)
 	local stardust, xp, first = Levels.beaconReward(Config, session.profile, id, income(player, session.profile))
 	session.profile.zones[id] = true
 	Economy.add(session.profile, stardust)
-	celebrateRemote:FireClient(player, { kind = "beacon", zone = zone.def.name, stardust = stardust, xp = xp, first = first })
+	local opened = if first then Levels.opens(Config, id) else nil
+	celebrateRemote:FireClient(player, {
+		kind = "beacon",
+		zone = zone.def.name,
+		course = zone.def.course,
+		stardust = stardust,
+		xp = xp,
+		first = first,
+		opened = if opened then { name = opened.name, course = opened.course } else nil,
+	})
 	grantXp(player, xp)
 	analytics(function()
 		AnalyticsService:LogProgressionEvent(player, "zone_" .. id, Enum.AnalyticsProgressionType.Complete, 1)
@@ -879,7 +880,7 @@ function GameService.start()
 					local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 					if root and WorldService.inZone(zone, root.Position) then
 						present = true
-						eligible = eligible or session.profile.level >= zone.def.level
+						eligible = eligible or Levels.isOpen(Config, session.profile, zone.def.id)
 					end
 				end
 				if eligible then

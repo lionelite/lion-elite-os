@@ -22,23 +22,25 @@ build next and describe it precisely enough to implement without guessing.
   Supernova effects, a night sky, a goal tracker, sky songs (run through six
   note rings on your island to earn stamps that light up a star whale), a Star
   Chart and a Starling Index.
-- **New in version 15: levels and the galaxy.**
-  - Comets, zone runs and sky songs give **XP**. Levels 1 to 50; XP to the next
-    level = 20 x level^2.2. Each level adds +0.6 walk speed (24 at level 1, capped
-    at 52) and a stronger double jump, and pays 30 s of income.
-  - Four **zones** sit further out from the hub, each opened by level: Nebula
-    Reef (Lv 5), Asteroid Belt (Lv 12), Pulsar Rift (Lv 22), Event Horizon
-    (Lv 35). Each is a run of floating platforms reached from its own hub launch
-    pad, locked until your level is high enough. Higher zones are further out
-    and higher up, with wider gaps and smaller platforms. The Asteroid Belt adds
-    sliding platforms, and the Pulsar Rift and Event Horizon add fading platforms
-    and meteor strikes that knock you back. Falling sends you home.
-  - Zone comets pay 3x / 7x / 16x / 40x Stardust and 2x to 10x XP. A **beacon** at
-    the end of each run pays a run bonus (double the first time, 30 s cooldown)
-    and launches you back to the hub, so zones can be grinded.
-  - Simulated pacing for a player who always grinds their best zone: Nebula
-    Reef at ~6 min, Asteroid Belt ~34 min, Pulsar Rift ~2 h, Event Horizon
-    ~4.6 h, level 50 ~8 h.
+- **Levels and the galaxy (versions 15 and 16).**
+  - Six **Levels** (obstacle courses of floating platforms) run outward from
+    the hub: Level 1 Starlight Steps, 2 Nebula Reef, 3 Asteroid Belt, 4 Comet
+    Tail, 5 Pulsar Rift, 6 Event Horizon. **Level 1 is open from the start.**
+    Reaching the beacon at the end of a Level opens the next one. Each has its
+    own launch pad at the hub, labeled with its number.
+  - Each Level is further out and higher up, with wider gaps and smaller
+    platforms. Level 1 has no hazards. Level 3 adds sliding platforms, Level 4
+    fading ones, and Levels 5 and 6 add meteor strikes that knock you back.
+    Every gap is jumpable at base speed. Falling sends you home.
+  - Comets, Level runs and sky songs give **XP**, which raises your **Rank**
+    (1 to 50; XP to the next rank = 40 x rank^2.2). Each rank adds +0.6 walk
+    speed (24 at Rank 1, capped at 52), a stronger double jump, and 30 s of
+    income. Rank makes runs easier and faster; it never opens a Level.
+  - Course comets pay 2x to 35x Stardust and more XP. A **beacon** pays a run
+    bonus (double the first time, 30 s cooldown) and launches you back to the
+    hub, so Levels can be replayed.
+  - Simulated pacing (idealized player): all six Levels cleared in minutes,
+    Rank 30 at ~1.8 h, Rank 50 at ~8.7 h.
   - **Speed rush:** star streaks fly past and the field of view widens with
     speed, faint at a level-1 run and a full warp on launch pads.
 - **Honest gaps:** every object is a basic Roblox part (no meshes or art yet).
@@ -103,8 +105,8 @@ Cover, in this order:
 1. **Core premise in one paragraph:** who the player is, why they are running
    outward through the galaxy, and what "winning" a session feels like.
 2. **The first 3 minutes:** second by second, from spawning to the first level-up
-   and the first sight of a locked zone. What pulls them to level 5 and the Nebula
-   Reef in about 6 minutes?
+   and the first Level 1 clear. What pulls them on to Level 2, and then back
+   for Rank once every Level is open?
 3. **Home islands:** they feel empty. What should a player *do* on their own
    island between runs (things to build, upgrade, display or collect), tied to
    levels and Stardust?
