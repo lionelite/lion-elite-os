@@ -675,7 +675,7 @@ Standalone modules that share the repo but not the architecture above:
   is a prompt the owner pastes into ChatGPT with a gameplay video; it returns a
   timestamped teardown plus an original concept as JSON, and
   `npm run roblox:video -- reply.json` (`roblox/src/video-teardown.js`) checks it.
-  There is no live ChatGPT link: the JSON file is the hand-off. The concept goes
+  The JSON file is the hand-off; **`npm run roblox:video:ai -- <link or file>`** (`roblox/src/video-ai.js`, workflow `roblox-video-ai.yml`, manual) automates it: yt-dlp + ffmpeg turn the video into ≤40 timestamped frames plus captions, sends them with PROMPT.md to the OpenAI model in `OPENAI_VIDEO_MODEL` via `/v1/responses` (frames, because the API takes images, not video), saves the reply and runs the same checker. Needs `OPENAI_API_KEY` (paid per call). Verified here with real ffmpeg and a stand-in model only: api.openai.com is not reachable from the sandbox, and the owner names the model ("ChatGPT 6.3"), which is unverified from here. The concept goes
   through the same originality gate, compared against the **video's game** too
   (trending games may not be on the chart), plus a check for their names inside
   our copy. Requested as "reinvent the viral games": mechanics yes, their names,

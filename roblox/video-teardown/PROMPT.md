@@ -10,6 +10,10 @@ How to use it:
    the teardown and the new concept, runs the originality gate, and says
    PASS or BLOCKED with the reason.
 
+Automatic version: `npm run roblox:video:ai -- <video link or file>`, or run the
+"Roblox Video Teardown (AI)" workflow on GitHub with a link. It sends the video
+to the model in `OPENAI_VIDEO_MODEL` and checks the reply for you.
+
 Only concepts that pass go on to become a build. A BLOCKED concept usually
 needs a new name, new character names or a new description, not a new game.
 
