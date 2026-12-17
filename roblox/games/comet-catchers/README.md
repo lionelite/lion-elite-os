@@ -195,3 +195,13 @@ after the smoke test passes. It never runs on a schedule.
 
 `StoreIds.luau` is committed empty on purpose: ids belong to one experience,
 and a missing id means "not on sale", which the game refuses to prompt.
+
+## Music
+
+`music/compose.py` composes and synthesizes the theme, "Starlight Run", from
+code (numpy only, no samples). It is calm 90 BPM major-key "chill space",
+an 85 s seamless loop, written for a game people play to unwind.
+`python3 music/compose.py out.wav`, encode with
+`ffmpeg -i out.wav -c:a libvorbis -q:a 6 out.ogg`, upload it as an Audio asset,
+and put the id in `Config.MUSIC.theme`. With the id at 0 the game plays no
+music and hides the Music button.

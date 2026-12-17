@@ -521,6 +521,29 @@ dailyBtn.Activated:Connect(function()
 	request("claimDaily")
 end)
 
+-- Music --------------------------------------------------------------------
+-- One looping theme, faded in. Players can switch it off (and back on); the
+-- choice lasts for the session.
+
+local music = Instance.new("Sound")
+music.Name = "Theme"
+music.Looped = true
+music.Volume = 0
+music.Parent = SoundService
+local musicOn = true
+if Config.MUSIC.theme ~= 0 then
+	music.SoundId = "rbxassetid://" .. Config.MUSIC.theme
+	music:Play()
+	TweenService:Create(music, TweenInfo.new(4), { Volume = Config.MUSIC.volume }):Play()
+end
+local musicBtn = button(gui, "Music: On", UDim2.fromOffset(110, 40), UDim2.fromOffset(130, 148), THEME.panel2)
+musicBtn.Visible = Config.MUSIC.theme ~= 0
+musicBtn.Activated:Connect(function()
+	musicOn = not musicOn
+	musicBtn.Text = if musicOn then "Music: On" else "Music: Off"
+	TweenService:Create(music, TweenInfo.new(0.6), { Volume = if musicOn then Config.MUSIC.volume else 0 }):Play()
+end)
+
 -- Home button and combo meter -------------------------------------------------
 
 local homeBtn = button(gui, "Home", UDim2.fromOffset(110, 40), UDim2.fromOffset(12, 148), Color3.fromRGB(70, 110, 200))

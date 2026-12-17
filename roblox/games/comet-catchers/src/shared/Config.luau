@@ -68,6 +68,14 @@ Config.MOVEMENT = {
 	launchSeconds = 2.2, -- flight time hub ⇄ island on a launch pad
 }
 
+-- Music: original tracks composed for the game (music/compose.py). `theme`
+-- is the Roblox audio asset id after upload; 0 means no music yet. Quiet by
+-- design: the game is meant to be a calm place to unwind.
+Config.MUSIC = {
+	theme = 0,
+	volume = 0.3,
+}
+
 -- Starlings: original creatures. id → definition. -----------------------
 Config.SPECIES = {
 	glimmer = { name = "Glimmer", rarity = "Common", income = 1, color = { 255, 244, 180 } },
