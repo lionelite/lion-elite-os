@@ -28,7 +28,7 @@ test('step 1 uses only the owner framework (2026-11-25), asks one question, and 
   assert.match(d.body, /med spas and aesthetics practices in Miami/);
   assert.match(d.body, /Worth a quick price check\?/);
   assert.match(d.body, /won't contact you again/);
-  assert.match(d.body, /Best,\nLion Elite Wellness\nhttps:\/\/lionelitewellness\.com/);
+  assert.match(d.body, /Best,\nLion Elite Wellness\nhttps:\/\/lioneliteclinical\.com/);
   assert.doesNotMatch(d.body, /Alexander Ringfield|Lion Elite Clinical|COA/);
 });
 

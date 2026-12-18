@@ -196,3 +196,26 @@ test('sheets mirror: skips without credentials, writes a header to an empty tab,
     fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({ error: 'denied' }) }) });
   assert.equal(failing.status, 'failed', 'a mirror failure is reported, never thrown');
 });
+
+test('follow-up share: default a third, env clamps to 0–1, bad values fall back', () => {
+  const { followUpShare, DEFAULT_FOLLOWUP_SHARE } = require('../lib/outreach/send-cap');
+  assert.equal(followUpShare({}), DEFAULT_FOLLOWUP_SHARE);
+  assert.equal(followUpShare({ OUTREACH_FOLLOWUP_SHARE: '0.5' }), 0.5);
+  assert.equal(followUpShare({ OUTREACH_FOLLOWUP_SHARE: '2' }), 1);
+  assert.equal(followUpShare({ OUTREACH_FOLLOWUP_SHARE: '-1' }), 0);
+  assert.equal(followUpShare({ OUTREACH_FOLLOWUP_SHARE: 'lots' }), DEFAULT_FOLLOWUP_SHARE);
+});
+
+test('follow-ups go first only while they are below their share of the day', () => {
+  const { followUpsFirst } = require('../lib/outreach/send-cap');
+  const share = 1 / 3;
+  assert.equal(followUpsFirst({ share, followUpsSentToday: 0, sentToday: 0 }), true, 'first send of the day');
+  assert.equal(followUpsFirst({ share, followUpsSentToday: 1, sentToday: 1 }), false, '1 of 1 is over a third');
+  assert.equal(followUpsFirst({ share, followUpsSentToday: 2, sentToday: 5 }), false, '2 of the next 6 is exactly a third');
+  assert.equal(followUpsFirst({ share, followUpsSentToday: 1, sentToday: 5 }), true, '1 of 6 is behind');
+  assert.equal(followUpsFirst({ share: 0, followUpsSentToday: 0, sentToday: 10 }), false, 'share 0 restores old order');
+  // Over a full day of single sends, the split converges on the share.
+  let f = 0; let t = 0;
+  for (let i = 0; i < 150; i += 1) { if (followUpsFirst({ share, followUpsSentToday: f, sentToday: t })) f += 1; t += 1; }
+  assert.equal(f, 50);
+});

@@ -19,7 +19,8 @@ test('clinic discovery store + routes', { skip: !databaseConfigured, timeout: 60
   const { PostgresProspectStore } = require('../lib/postgres-prospect-store');
   const { createOutreachRunRouter } = require('../routes/outreach-run');
   const { createClinicDiscoveryStore, CAMPAIGN_ID, CURSOR_KEY } = require('../lib/discovery/clinic-discovery-store');
-  const { DEFAULT_AREAS } = require('../lib/discovery/discovery-run');
+  const { CLINIC_AREAS: DEFAULT_AREAS } = require('../lib/discovery/clinic-metros');
+  const { SEARCHED_KEY } = require('../lib/discovery/clinic-discovery-store');
   const control = require('../lib/outreach/outreach-control');
   const { query } = database;
 
@@ -33,12 +34,12 @@ test('clinic discovery store + routes', { skip: !databaseConfigured, timeout: 60
     await query(`DELETE FROM prospects WHERE business->>'name' LIKE $1`, [`%${tag}%`]).catch(() => {});
     await query(`DELETE FROM discovery_site_checks WHERE domain LIKE $1`, [`%${tag}%`]).catch(() => {});
     await query(`DELETE FROM clinic_discovery_runs WHERE trigger = 'secret'`).catch(() => {});
-    await query(`DELETE FROM app_settings WHERE key = $1`, [CURSOR_KEY]).catch(() => {});
+    await query(`DELETE FROM app_settings WHERE key IN ($1, $2)`, [CURSOR_KEY, SEARCHED_KEY]).catch(() => {});
     await release();
     await database.close();
   });
   await database.migrate();
-  await query(`DELETE FROM app_settings WHERE key = $1`, [CURSOR_KEY]).catch(() => {});
+  await query(`DELETE FROM app_settings WHERE key IN ($1, $2)`, [CURSOR_KEY, SEARCHED_KEY]).catch(() => {});
 
   // An existing prospect in another campaign, known by website domain.
   await store.create({ business: { name: `Old Record ${tag}`, website: `https://${host('old')}` }, contact: { email: null }, campaignId: 'osm-business-discovery' }, 'test');
@@ -83,16 +84,26 @@ test('clinic discovery store + routes', { skip: !databaseConfigured, timeout: 60
       candidate('d', 'Sunrise Nail Bar', { category: 'med-spa' }),
       candidate('old', 'Old Record Again Clinic'),
       candidate('a', 'Glow Longevity Clinic Branch'),
-      candidate('e', 'Family Doctors', {})
+      candidate('e', 'Family Doctors', {}),
+      // Low tier (a spa whose name says nothing clinical): eligible since the
+      // owner's Dec 3 call, so discovery keeps it.
+      candidate('f', 'Serenity Day Spa', { category: 'med-spa' })
     ],
-    noEmailDomains: [host('quiet')]
+    noEmailDomains: [host('quiet')],
+    unreachableDomains: [host('down')]
   })).body;
-  assert.equal(stored.stored, 2, JSON.stringify(stored));
+  assert.equal(stored.stored, 3, JSON.stringify(stored));
   assert.equal(stored.duplicates, 2);
   assert.equal(stored.refused.personal_webmail, 1);
   assert.equal(stored.refused.email_not_on_site_domain, 1);
-  assert.ok(stored.refused.tier_exclude || stored.refused.tier_low);
-  assert.equal(stored.storedToday, before + 2);
+  assert.equal(stored.refused.tier_exclude, 1, 'only excluded practices are refused');
+  assert.equal(stored.refused.tier_low, undefined, 'low tier is kept');
+  assert.equal(stored.storedToday, before + 3);
+  assert.ok((await query(`SELECT 1 FROM discovery_site_checks WHERE domain = $1 AND detail = 'site unreachable'`, [host('down')])).rowCount, 'unreachable site recorded');
+  const after = (await post('/run/clinic-discovery/state', {})).body;
+  assert.ok(after.searched[DEFAULT_AREAS[3].label], 'metro search time recorded');
+  assert.equal(after.researchAfterDays, 7);
+  assert.equal((await post('/run/clinic-discovery/known', { domains: [host('down')] })).body.noEmailRecently[0], host('down'), 'unreachable site skipped next pass');
 
   const row = (await query(`SELECT * FROM prospects WHERE business->>'name' = $1`, [`Glow Longevity Clinic ${tag}`])).rows[0];
   assert.equal(row.campaign_id, CAMPAIGN_ID);

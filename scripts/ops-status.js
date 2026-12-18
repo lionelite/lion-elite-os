@@ -26,6 +26,9 @@ const WORK_BRANCH = 'claude/ai-agency-business-model-6x1cpo';
 // Thresholds. Named so a verdict can cite the rule it applied.
 const STALE_MAIN_DAYS = 3;
 const ZERO_HARVEST_RUNS = 3;
+// The harvest ran every two hours while it was scheduled, so two days without
+// a run means it is not running, whatever the last runs yielded.
+const STALE_HARVEST_DAYS = 2;
 const UNMERGED_COMMITS_WARN = 1;
 const RENDER_APEX_IPS = Object.freeze(['216.24.57.1', '216.24.57.251']);
 
@@ -98,30 +101,60 @@ function checkUnmergedWork() {
   }
 }
 
-function checkHarvestYield() {
-  // The leads branch records one commit per run with the new-lead count in the
-  // subject, so the recent history is the yield curve.
-  const log = git(['log', '--format=%s', '-20', 'origin/automation/leads']);
-  if (!log) return add('warn', 'leads', 'Could not read origin/automation/leads.', 'git fetch origin automation/leads');
+// Pure verdict for the leads check, so it can be tested without git.
+//
+// Age is checked before yield. A yield total over the last runs says nothing
+// about now when the newest run is weeks old: after the schedule was removed
+// on 2026-11-20 this check kept printing "357 new leads ... OK" for weeks
+// over a branch that had not moved, and a status line that reads healthy
+// for a stopped job is worse than no line.
+function harvestVerdict(counts, lastIso, now = Date.now()) {
+  if (!counts.length) return { level: 'warn', finding: 'No harvest commits found.', action: null };
 
-  const counts = log.split('\n')
-    .map(line => line.match(/Harvest leads:\s*(\d+)\s*new/))
-    .filter(Boolean)
-    .map(match => Number(match[1]));
+  const total = counts.reduce((sum, n) => sum + n, 0);
+  const ageDays = lastIso ? Math.floor((now - new Date(lastIso).getTime()) / 86400000) : null;
 
-  if (!counts.length) return add('warn', 'leads', 'No harvest commits found.', null);
+  if (ageDays === null || Number.isNaN(ageDays)) {
+    return { level: 'warn', finding: `Could not date the newest harvest run (${total} new leads across the last ${counts.length}).`, action: null };
+  }
+
+  if (ageDays >= STALE_HARVEST_DAYS) {
+    return {
+      level: 'warn',
+      finding: `No harvest run in ${ageDays} days (threshold ${STALE_HARVEST_DAYS}). ${total} new leads across the last ${counts.length} runs is history, not current yield.`,
+      action: 'Expected if deliberate: lead-harvest.yml has been manual-only since 2026-11-20 and clinic-discovery.yml owns clinic search. Otherwise dispatch lead-harvest.yml.'
+    };
+  }
 
   let leadingZeros = 0;
   for (const count of counts) { if (count === 0) leadingZeros += 1; else break; }
-  const total = counts.reduce((sum, n) => sum + n, 0);
 
   if (leadingZeros >= ZERO_HARVEST_RUNS) {
-    add('stalled', 'leads',
-      `${leadingZeros} consecutive runs produced 0 new leads (${total} across the last ${counts.length}).`,
-      'This is the signature of the pre-fix harvest: a single Overpass union over three exhausted Ohio boxes. The fix is on the work branch and is not in main.');
-  } else {
-    add('ok', 'leads', `${total} new leads across the last ${counts.length} runs.`, null);
+    return {
+      level: 'stalled',
+      finding: `${leadingZeros} consecutive runs produced 0 new leads (${total} across the last ${counts.length}).`,
+      action: 'This is the signature of the pre-fix harvest: a single Overpass union over three exhausted Ohio boxes. The fix is on the work branch and is not in main.'
+    };
   }
+  return { level: 'ok', finding: `${total} new leads across the last ${counts.length} runs; newest ${ageDays} day(s) ago.`, action: null };
+}
+
+function checkHarvestYield() {
+  // The leads branch records one commit per run with the new-lead count in the
+  // subject, so the recent history is the yield curve.
+  const log = git(['log', '--format=%cI|%s', '-20', 'origin/automation/leads']);
+  if (!log) return add('warn', 'leads', 'Could not read origin/automation/leads.', 'git fetch origin automation/leads');
+
+  const runs = log.split('\n')
+    .map(line => {
+      const bar = line.indexOf('|');
+      const match = line.slice(bar + 1).match(/Harvest leads:\s*(\d+)\s*new/);
+      return match ? { iso: line.slice(0, bar), count: Number(match[1]) } : null;
+    })
+    .filter(Boolean);
+
+  const verdict = harvestVerdict(runs.map(r => r.count), runs.length ? runs[0].iso : null);
+  add(verdict.level, 'leads', verdict.finding, verdict.action);
 }
 
 function checkCi() {
@@ -202,4 +235,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { main };
+module.exports = { main, harvestVerdict, STALE_HARVEST_DAYS };
