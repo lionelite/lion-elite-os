@@ -27,7 +27,7 @@
 
 const fs = require('fs');
 const { CLINIC_AREAS } = require('../lib/discovery/clinic-metros');
-const { fetchClinicListings, createMirrorHealth } = require('../lib/discovery/clinic-overpass');
+const { fetchClinicListings, createMirrorHealth, qualityTiles } = require('../lib/discovery/clinic-overpass');
 const { safeCrawlClinicSite, judgeEmail, mapPool } = require('../lib/discovery/clinic-site-crawl');
 const { clinicRelevance } = require('../lib/contacts/clinic-targeting');
 const { normalizeDomain } = require('../lib/email-enrichment');
@@ -38,6 +38,9 @@ const SERVICE_URL = String(process.env.SERVICE_URL || '').replace(/\/$/, '');
 const BUDGET_MS = Number(process.env.DISCOVERY_BUDGET_MINUTES || 100) * 60_000;
 const MAX_CRAWLS = Number(process.env.DISCOVERY_MAX_CRAWLS_PER_METRO || 150);
 const CONCURRENCY = Number(process.env.DISCOVERY_CRAWL_CONCURRENCY || 10);
+// quality (default): statewide search for clinics whose names say weight
+// loss / hormones / IV / med spa / longevity. metros: the original city boxes.
+const MODE = String(process.env.DISCOVERY_MODE || 'quality').toLowerCase() === 'metros' ? 'metros' : 'quality';
 const MAX_METROS = Number(process.env.DISCOVERY_MAX_METROS || (DRY_RUN ? 2 : 0)) || Infinity;
 const METRO_SPACING_MS = 3000;
 
@@ -85,8 +88,20 @@ async function main() {
   const state = DRY_RUN
     ? { date: startedAt.toISOString().slice(0, 10), storedToday: 0, target: 200, cursor: 0, areas: CLINIC_AREAS, searched: {}, researchAfterDays: 7, userAgent: discoveryUserAgent() }
     : await post('/run/clinic-discovery/state', {});
-  const areas = state.areas;
-  console.log(`[discover] ${state.date}: ${state.storedToday}/${state.target} stored today; starting at metro ${state.cursor} (${areas[state.cursor].label}) of ${areas.length}${DRY_RUN ? ' [dry run]' : ''}`);
+  // Quality mode walks the tiles around every metro in its own rotation: each
+  // two-hour slot takes the next twelfth, so all of them are swept once a day. It never
+  // moves the service's metro cursor (/store only advances it for an integer
+  // areaIndex).
+  const quality = MODE === 'quality';
+  const tiles = qualityTiles();
+  const areas = quality ? tiles.map(t => ({ ...t, quality: true })) : state.areas;
+  const perSlot = Math.ceil(tiles.length / 12);
+  if (quality) {
+    const start = process.env.DISCOVERY_QUALITY_START;
+    state.cursor = start ? Number(start) % areas.length : (Math.floor(startedAt.getTime() / 7_200_000) % 12) * perSlot;
+  }
+  const areaLimit = quality && MAX_METROS === Infinity ? perSlot : MAX_METROS;
+  console.log(`[discover] ${state.date} [${MODE}]: ${state.storedToday}/${state.target} stored today; starting at ${areas[state.cursor].label} (${state.cursor + 1} of ${areas.length})${DRY_RUN ? ' [dry run]' : ''}`);
 
   // Metros searched successfully within researchAfterDays are skipped without a
   // query. An older service sends no `searched` map, so nothing is skipped.
@@ -104,7 +119,7 @@ async function main() {
   for (let step = 0; step < areas.length; step += 1) {
     if (storedToday >= state.target) { stopReason = `daily target reached (${storedToday}/${state.target})`; break; }
     if (Date.now() > deadline) { stopReason = 'time budget spent'; break; }
-    if (totals.queried >= MAX_METROS) { stopReason = `metro limit ${MAX_METROS}`; break; }
+    if (quality ? step >= areaLimit : totals.queried >= MAX_METROS) { stopReason = quality ? `area limit ${areaLimit}` : `metro limit ${MAX_METROS}`; break; }
     const index = (state.cursor + step) % areas.length;
     const area = areas[index];
     if (isFresh(area.label)) { totals.skippedRecent += 1; continue; }
@@ -181,7 +196,7 @@ async function main() {
     if (DRY_RUN) {
       console.log(`[discover]   would store ${candidates.length}: ${candidates.slice(0, 8).map(c => `${c.name} <${c.email}>${c.leader ? ` (${c.leader.role}: ${c.leader.name})` : ''}`).join('; ')}`);
     } else {
-      const stored = await post('/run/clinic-discovery/store', { area: area.label, areaIndex: index, candidates, noEmailDomains, unreachableDomains });
+      const stored = await post('/run/clinic-discovery/store', { area: area.label, areaIndex: quality ? null : index, candidates, noEmailDomains, unreachableDomains });
       m.stored = stored.stored;
       totals.stored += stored.stored;
       totals.duplicates += stored.duplicates;
