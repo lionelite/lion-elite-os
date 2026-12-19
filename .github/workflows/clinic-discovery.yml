@@ -44,13 +44,20 @@ jobs:
         with:
           node-version: '22'
 
+      # The free Render instance sleeps once the send scheduler stops (21:00
+      # UTC). While it wakes, Render's edge answers 429 before the app is
+      # reached: the 12:42 UTC run on 2026-12-19 needed four 20 s retries, and
+      # the 23:51 (Dec 18) and 23:26 (Dec 19) runs failed after the old eight.
+      # Allow about 10 minutes; the 100-minute discovery budget still fits in
+      # the 115-minute job timeout.
       - name: Wake Render service
+        timeout-minutes: 12
         run: |
-          for i in 1 2 3 4 5 6 7 8; do
-            if curl -fsS --max-time 60 "$SERVICE_URL/health" > /dev/null; then echo "Service is up."; exit 0; fi
-            echo "Not up yet (attempt $i); waiting 20s."; sleep 20
+          for i in $(seq 1 20); do
+            if curl -fsS --max-time 60 "$SERVICE_URL/health" > /dev/null; then echo "Service is up (attempt $i)."; exit 0; fi
+            echo "Not up yet (attempt $i of 20); waiting 30s."; sleep 30
           done
-          echo "::error::Service did not answer /health."; exit 1
+          echo "::error::Service did not answer /health after 20 attempts."; exit 1
 
       # Node built-ins and repo files only; no install needed.
       - name: Discover clinics
