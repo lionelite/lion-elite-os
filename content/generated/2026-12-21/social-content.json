@@ -1,0 +1,398 @@
+{
+  "date": "2026-12-21",
+  "generatedAt": "2026-12-21T20:35:45.990Z",
+  "brands": {
+    "wellness": {
+      "brandName": "Lion Elite Wellness",
+      "pieces": [
+        {
+          "id": "2026-12-21-wellness-feed",
+          "brand": "wellness",
+          "date": "2026-12-21",
+          "slot": "feed",
+          "type": "educational_feed",
+          "topic": {
+            "slug": "research-terminology-glossary",
+            "title": "Research terminology, translated"
+          },
+          "cta": "website",
+          "platforms": {
+            "instagram": {
+              "text": "Scientific literacy starts with vocabulary.\n\nResearch terminology, translated — today's research education note from Lion Elite Wellness.\n\n• In vitro means in glass — cell and tissue studies in the lab.\n• In vivo means in a living model, still preclinical.\n• Knowing the terms lets you read the research yourself.\n\nExplore the research catalog at lionelitewellness.com.\n\nFor laboratory research purposes only. Not for human or veterinary use.\n\n#ResearchEducation #PeptideResearch #ScientificLiteracy #LabStandards #LionEliteWellness"
+            },
+            "facebook": {
+              "text": "Scientific literacy starts with vocabulary.\n\nResearch terminology, translated — today's research education note from Lion Elite Wellness.\n\n• In vitro means in glass — cell and tissue studies in the lab.\n• In vivo means in a living model, still preclinical.\n• Knowing the terms lets you read the research yourself.\n\nExplore the research catalog at lionelitewellness.com.\n\nFor laboratory research purposes only. Not for human or veterinary use."
+            },
+            "linkedin": {
+              "text": "Research terminology, translated\n\nScientific literacy starts with vocabulary.\n\n— In vitro means in glass — cell and tissue studies in the lab.\n— In vivo means in a living model, still preclinical.\n— Knowing the terms lets you read the research yourself.\n\nExplore the research catalog at lionelitewellness.com.\n\nFor laboratory research purposes only. Not for human or veterinary use."
+            },
+            "x": {
+              "text": "Scientific literacy starts with vocabulary.\n\nExplore the research catalog at lionelitewellness.com.\n\nFor laboratory research purposes only. Not for human or veterinary use."
+            }
+          },
+          "media": {
+            "format": "feed",
+            "dimensions": "1080x1350",
+            "aspectRatio": "4:5",
+            "prompt": "chalkboard-style typographic layout, earth tones. Lion Elite Wellness aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 4:5 feed image, 1080x1350 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "09:00"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              },
+              "facebook": {
+                "approved": true,
+                "blockers": []
+              },
+              "linkedin": {
+                "approved": true,
+                "blockers": []
+              },
+              "x": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          },
+          "marketing": {
+            "platform": "instagram",
+            "score": 9.33,
+            "threshold": 9.5,
+            "approved": false,
+            "attempts": 1,
+            "judge": "heuristic",
+            "reason": "Best marketing score 9.33 < threshold 9.5 after 1 attempt(s)."
+          }
+        },
+        {
+          "id": "2026-12-21-wellness-reel",
+          "brand": "wellness",
+          "date": "2026-12-21",
+          "slot": "reel",
+          "type": "reel_script",
+          "topic": {
+            "slug": "how-to-read-a-coa",
+            "title": "How to read a Certificate of Analysis"
+          },
+          "cta": "product_education",
+          "platforms": {
+            "instagram": {
+              "text": "A Certificate of Analysis is the receipt science asks for.\n\nRead the product information pages to learn how we document quality.\n\nFor laboratory research purposes only. Not for human or veterinary use.\n\n#ResearchEducation #PeptideResearch #ScientificLiteracy #LabStandards #LionEliteWellness"
+            },
+            "tiktok": {
+              "text": "HOOK (0-3s, on camera or bold text): A Certificate of Analysis is the receipt science asks for.\n\nBODY (talking points, one per cut):\n1. A COA documents identity and purity testing for a specific batch.\n2. Look for the testing method, the batch number, and the date.\n3. If a supplier cannot produce one, that is your answer.\n\nCTA (final 3s): Read the product information pages to learn how we document quality.\n\nON-SCREEN DISCLAIMER (visible full duration): see below.\n\nFor laboratory research purposes only. Not for human or veterinary use."
+            }
+          },
+          "media": {
+            "format": "vertical",
+            "dimensions": "1080x1920",
+            "aspectRatio": "9:16",
+            "prompt": "clean lab bench, printed COA document, minimal premium styling. Lion Elite Wellness aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 9:16 Reel/TikTok cover, 1080x1920 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "12:30"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              },
+              "tiktok": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          },
+          "marketing": {
+            "platform": "instagram",
+            "score": 8.17,
+            "threshold": 9.5,
+            "approved": false,
+            "attempts": 1,
+            "judge": "heuristic",
+            "reason": "Best marketing score 8.17 < threshold 9.5 after 1 attempt(s)."
+          }
+        },
+        {
+          "id": "2026-12-21-wellness-story-1",
+          "brand": "wellness",
+          "date": "2026-12-21",
+          "slot": "story-1",
+          "type": "story",
+          "topic": {
+            "slug": "research-terminology-glossary",
+            "title": "Research terminology, translated"
+          },
+          "cta": "affiliate",
+          "platforms": {
+            "instagram": {
+              "text": "Scientific literacy starts with vocabulary.\n\nIn vitro means in glass — cell and tissue studies in the lab.\n\nNew post is live — full breakdown on the feed.\n\nFor laboratory research purposes only. Not for human or veterinary use."
+            }
+          },
+          "media": {
+            "format": "vertical",
+            "dimensions": "1080x1920",
+            "aspectRatio": "9:16",
+            "prompt": "chalkboard-style typographic layout, earth tones. Lion Elite Wellness aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 9:16 Story frame, 1080x1920 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "15:00"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          }
+        },
+        {
+          "id": "2026-12-21-wellness-story-2",
+          "brand": "wellness",
+          "date": "2026-12-21",
+          "slot": "story-2",
+          "type": "story",
+          "topic": {
+            "slug": "research-terminology-glossary",
+            "title": "Research terminology, translated"
+          },
+          "cta": "wholesale",
+          "platforms": {
+            "instagram": {
+              "text": "Question sticker: What research-quality topic should we break down next?\n\nSourcing for a lab or research team? Reach out about wholesale inquiries.\n\nFor laboratory research purposes only. Not for human or veterinary use."
+            }
+          },
+          "media": {
+            "format": "vertical",
+            "dimensions": "1080x1920",
+            "aspectRatio": "9:16",
+            "prompt": "chalkboard-style typographic layout, earth tones. Lion Elite Wellness aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 9:16 Story frame, 1080x1920 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "19:00"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          }
+        }
+      ],
+      "rejected": []
+    },
+    "beauty": {
+      "brandName": "Lion Elite Beauty",
+      "pieces": [
+        {
+          "id": "2026-12-21-beauty-feed",
+          "brand": "beauty",
+          "date": "2026-12-21",
+          "slot": "feed",
+          "type": "transformation_feed",
+          "topic": {
+            "slug": "weekly-non-negotiables",
+            "title": "Pick your weekly non-negotiables"
+          },
+          "cta": "dm_elite",
+          "platforms": {
+            "instagram": {
+              "text": "You do not need a perfect week. You need a repeatable one.\n\nPick your weekly non-negotiables — today's standard from Lion Elite Beauty.\n\n• Choose the training, sleep, and nutrition floors you will not break.\n• Consistency at the floor beats intensity at the ceiling.\n• Review and raise the floor monthly.\n\nDM ELITE if you are ready to build with purpose.\n\n#LionEliteBeauty #DisciplineDaily #Biomarkers #WellnessCoaching #HigherStandard"
+            },
+            "facebook": {
+              "text": "You do not need a perfect week. You need a repeatable one.\n\nPick your weekly non-negotiables — today's standard from Lion Elite Beauty.\n\n• Choose the training, sleep, and nutrition floors you will not break.\n• Consistency at the floor beats intensity at the ceiling.\n• Review and raise the floor monthly.\n\nDM ELITE if you are ready to build with purpose."
+            },
+            "linkedin": {
+              "text": "Pick your weekly non-negotiables\n\nYou do not need a perfect week. You need a repeatable one.\n\n— Choose the training, sleep, and nutrition floors you will not break.\n— Consistency at the floor beats intensity at the ceiling.\n— Review and raise the floor monthly.\n\nDM ELITE if you are ready to build with purpose."
+            },
+            "x": {
+              "text": "You do not need a perfect week. You need a repeatable one.\n\nDM ELITE if you are ready to build with purpose."
+            }
+          },
+          "media": {
+            "format": "feed",
+            "dimensions": "1080x1350",
+            "aspectRatio": "4:5",
+            "prompt": "simple checklist, pen, clean desk, morning discipline. Lion Elite Beauty aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 4:5 feed image, 1080x1350 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "10:00"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              },
+              "facebook": {
+                "approved": true,
+                "blockers": []
+              },
+              "linkedin": {
+                "approved": true,
+                "blockers": []
+              },
+              "x": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          },
+          "marketing": {
+            "platform": "instagram",
+            "score": 8.83,
+            "threshold": 9.5,
+            "approved": false,
+            "attempts": 1,
+            "judge": "heuristic",
+            "reason": "Best marketing score 8.83 < threshold 9.5 after 1 attempt(s)."
+          }
+        },
+        {
+          "id": "2026-12-21-beauty-reel",
+          "brand": "beauty",
+          "date": "2026-12-21",
+          "slot": "reel",
+          "type": "reel_script",
+          "topic": {
+            "slug": "stop-guessing-start-testing",
+            "title": "Stop guessing. Start testing."
+          },
+          "cta": "comment_ready",
+          "platforms": {
+            "instagram": {
+              "text": "Most people are not failing from low motivation. They are failing because they are guessing.\n\nComment READY and we will send you the first step.\n\n#LionEliteBeauty #DisciplineDaily #Biomarkers #WellnessCoaching #HigherStandard"
+            },
+            "tiktok": {
+              "text": "HOOK (0-3s, on camera or bold text): Most people are not failing from low motivation. They are failing because they are guessing.\n\nBODY (talking points, one per cut):\n1. Guessing with training, nutrition, recovery, and health data.\n2. Biomarkers replace guesswork with objective feedback.\n3. Build from foundation, data, and discipline.\n\nCTA (final 3s): Comment READY and we will send you the first step."
+            }
+          },
+          "media": {
+            "format": "vertical",
+            "dimensions": "1080x1920",
+            "aspectRatio": "9:16",
+            "prompt": "lab report beside training shoes, morning light, premium minimal. Lion Elite Beauty aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 9:16 Reel/TikTok cover, 1080x1920 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "13:30"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              },
+              "tiktok": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          },
+          "marketing": {
+            "platform": "instagram",
+            "score": 8.67,
+            "threshold": 9.5,
+            "approved": false,
+            "attempts": 1,
+            "judge": "heuristic",
+            "reason": "Best marketing score 8.67 < threshold 9.5 after 1 attempt(s)."
+          }
+        },
+        {
+          "id": "2026-12-21-beauty-story-1",
+          "brand": "beauty",
+          "date": "2026-12-21",
+          "slot": "story-1",
+          "type": "story",
+          "topic": {
+            "slug": "weekly-non-negotiables",
+            "title": "Pick your weekly non-negotiables"
+          },
+          "cta": "program_application",
+          "platforms": {
+            "instagram": {
+              "text": "You do not need a perfect week. You need a repeatable one.\n\nChoose the training, sleep, and nutrition floors you will not break.\n\nNew post is live — full breakdown on the feed."
+            }
+          },
+          "media": {
+            "format": "vertical",
+            "dimensions": "1080x1920",
+            "aspectRatio": "9:16",
+            "prompt": "simple checklist, pen, clean desk, morning discipline. Lion Elite Beauty aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 9:16 Story frame, 1080x1920 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "16:00"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          }
+        },
+        {
+          "id": "2026-12-21-beauty-story-2",
+          "brand": "beauty",
+          "date": "2026-12-21",
+          "slot": "story-2",
+          "type": "story",
+          "topic": {
+            "slug": "weekly-non-negotiables",
+            "title": "Pick your weekly non-negotiables"
+          },
+          "cta": "dm_elite",
+          "platforms": {
+            "instagram": {
+              "text": "Question sticker: What is the one habit you refuse to skip this week?\n\nDM ELITE if you are ready to build with purpose."
+            }
+          },
+          "media": {
+            "format": "vertical",
+            "dimensions": "1080x1920",
+            "aspectRatio": "9:16",
+            "prompt": "simple checklist, pen, clean desk, morning discipline. Lion Elite Beauty aesthetic: premium, minimal, earth tones and black-and-white accents, natural light, no text overlay. Vertical 9:16 Story frame, 1080x1920 px."
+          },
+          "schedule": {
+            "date": "2026-12-21",
+            "time": "20:00"
+          },
+          "compliance": {
+            "approved": true,
+            "platforms": {
+              "instagram": {
+                "approved": true,
+                "blockers": []
+              }
+            }
+          }
+        }
+      ],
+      "rejected": []
+    }
+  }
+}
